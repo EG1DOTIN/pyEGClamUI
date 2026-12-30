@@ -206,12 +206,14 @@ class GlobalUpdatePipeline:
         cwd: Optional[str] = None,
         line_filter: Optional[Callable[[str], bool]] = None,
         on_log: Optional[Callable[[str], None]] = None,
+        env: Optional[dict[str, str]] = None,
     ) -> Tuple[int, list[str]]:
         """Executes a subprocess with streaming log lines and safe cleanup."""
         output_lines: list[str] = []
         self.current_proc = spawn_hidden_process(
             cmd,
             cwd=cwd,
+            env=env,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
         )
@@ -289,10 +291,12 @@ class GlobalUpdatePipeline:
             log(f"[*] Workspace git directory detected: {self.project_root}")
             log("[*] Fetching and pulling updates from remote repository (git pull --ff-only)...")
             try:
+                git_env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
                 rc, output_lines = self._run_streaming_command(
                     ["git", "pull", "--ff-only"],
                     cwd=str(self.project_root),
                     on_log=log,
+                    env=git_env,
                 )
                 if rc == 0:
                     joined = " ".join(output_lines).lower()

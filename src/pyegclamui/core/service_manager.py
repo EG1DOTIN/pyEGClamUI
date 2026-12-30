@@ -10,7 +10,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Callable, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, Optional, Tuple
 
 from pyegclamui.core.config import AppPaths
 from pyegclamui.core.daemon import ClamDaemonClient
@@ -28,7 +28,7 @@ class ClamDaemonServiceManager:
         self.detector = detector or ClamEngineDetector()
         self.client = ClamDaemonClient()
 
-    def get_status(self) -> Dict[str, any]:
+    def get_status(self) -> Dict[str, Any]:
         """
         Queries daemon connectivity, socket type, and response latency.
         """

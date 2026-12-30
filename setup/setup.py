@@ -1437,7 +1437,14 @@ class GlobalUpdater:
         # 1. Update Git repository if applicable
         if (self.project_root / ".git").is_dir() and shutil.which("git"):
             self.logger.info("Checking for pyEGClamUI updates from git remote repository...")
-            res = run_hidden_process(["git", "pull", "--ff-only"], cwd=str(self.project_root), capture_output=True)
+            git_env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+            res = run_hidden_process(
+                ["git", "pull", "--ff-only"],
+                cwd=str(self.project_root),
+                capture_output=True,
+                env=git_env,
+                timeout=30,
+            )
             if res.returncode == 0:
                 self.logger.ok(f"Git pull: {res.stdout.strip()}")
             else:

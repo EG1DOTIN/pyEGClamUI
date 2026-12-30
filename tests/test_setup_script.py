@@ -254,7 +254,14 @@ def test_global_updater_mock(monkeypatch=None):
         clam_prov = ClamAVProvisioner(detector, logger)
         updater = GlobalUpdater(PROJECT_ROOT, venv_mgr, clam_prov, logger)
 
-        # Mock subprocess.run and clam_prov methods
+        # Mock subprocess execution and clam_prov methods so no real git/network call runs
+        from types import SimpleNamespace
+        mp.setattr(
+            "setup.run_hidden_process",
+            lambda *args, **kwargs: SimpleNamespace(
+                returncode=0, stdout="Already up to date.\n", stderr=""
+            ),
+        )
         mp.setattr(clam_prov, "update_signatures", lambda: True)
         mp.setattr(venv_mgr, "install_dependencies", lambda: True)
 
