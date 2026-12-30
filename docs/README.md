@@ -79,6 +79,8 @@ graph TD
 | **[Telemetry Logic & Privacy](TELEMETRY_LOGIC.md)** | Transparent opt-in diagnostics | 100% opt-in policy (off by default), zero hidden trackers, random Guest ID generator, granular consent checkboxes (OS, Engine, Stats), zero hostname/IP collection, Firestore REST JSON mapping, live data preview modal, bug reporter with screenshots |
 | **[GUI Design System](GUI_DESIGN_SYSTEM.md)** | PySide6 interface and aesthetics | Modern dark palette (Zinc/Slate/Emerald), reusable widgets (`ModernCard`, `Badge`, `ToggleSwitch`, `LogViewer`), high-DPI scaling, Windows DWM dark titlebar, 3-tier reactive status matrix, 5-tab dashboard breakdown |
 | **[Adaptive GUI Design Plan](ADAPTIVE_GUI_DESIGN_PLAN.md)** | Deterministic dual-tier GUI specification | Hardware boundary limits, Qt6 (64-bit/RAM >= 4GB) vs Tkinter Lite (32-bit/Low-RAM), decoupled core integration, progressive enhancement roadmap |
+| **[What Changed in v3.3.0](RELEASE_NOTES_3.3.0.md)** | Beginner-friendly release guide | Plain-English breakdown of v3.3.0 security fixes, bug fixes, performance upgrades, Light/Dark themes, real Memory Scan, and single-instance IPC |
+| **[Audit & Improvement Plan](progress/CODEBASE_AUDIT_AND_IMPROVEMENT_PLAN.md)** | Engineering audit tracker | Complete prioritized findings (`BUG`, `PERF`, `SEC`, `QUAL`, `UX`), completion ticks, and phased roadmap |
 
 ---
 

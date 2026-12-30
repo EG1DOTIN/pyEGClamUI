@@ -1,6 +1,9 @@
 """
 Modern QSS theme stylesheets for pyEGClamUI.
-Provides cohesive, dark and light visual aesthetics without inline CSS fragmentation.
+
+Provides cohesive dark (`DARK_THEME_QSS`) and light (`LIGHT_THEME_QSS`) visual
+themes, plus `get_theme_qss(theme_name)` so the user can switch themes live
+from Settings without restarting the app.
 """
 
 DARK_THEME_QSS = """

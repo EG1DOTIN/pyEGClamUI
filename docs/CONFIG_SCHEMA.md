@@ -2,6 +2,9 @@
 
 This document defines the complete persistent storage specifications, JSON schemas, default configurations, and metadata formats utilized by **pyEGClamUI**.
 
+> [!NOTE]
+> **v3.3.0 Safety & Speed Upgrades**: `Config` is protected by a `threading.RLock()`, validates loaded section types so corrupted non-dict values cannot crash `.get()`/`.set()`, enforces `0o700` on POSIX config/data/log folders, and provides `with config.batch():` so **Save Settings** flushes all changes in **1 atomic disk write** instead of 32.
+
 ---
 
 ## 1. User Configuration File (`config.json`)

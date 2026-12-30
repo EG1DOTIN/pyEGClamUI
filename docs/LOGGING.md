@@ -2,6 +2,9 @@
 
 This document provides a comprehensive, code-independent guide to the dual-track logging subsystem in **pyEGClamUI**. It details the architectural separation between error diagnostics and operational audit trails, the 2 MB timestamped rollover policy, runtime crash trapping, and cross-platform log management.
 
+> [!NOTE]
+> **v3.3.0 Performance Upgrades**: `TimestampedFileHandler` tracks written bytes in memory instead of calling `stat()` on every single log line (checking disk every 100 writes or on rollover), and `TelemetryManager.get_recent_error_logs()` tails logs via `collections.deque(maxlen=...)` without loading entire 2 MB files into RAM. Core modules now use structured logging instead of raw `print()`.
+
 ---
 
 ## 1. Architectural Overview & Philosophy

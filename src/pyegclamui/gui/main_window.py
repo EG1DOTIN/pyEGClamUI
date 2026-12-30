@@ -763,6 +763,7 @@ class MainWindow(QMainWindow):
             self.refresh_status()
 
     def on_memory_scan_clicked(self):
+        """Scans executable binaries of active running processes (via psutil)."""
         if not self._ensure_engine_ready():
             return
         targets, skipped = self.scanner.get_running_process_targets()

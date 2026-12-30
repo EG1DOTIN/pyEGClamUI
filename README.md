@@ -7,6 +7,9 @@
 
 **Current Stable Release**: `v3.3.0` — An open-source, cross-platform desktop GUI for ClamAV engine. Built with Python and PySide6 (Qt).
 
+> [!TIP]
+> New in **v3.3.0**: Real process **Memory Scan**, **Dark & Light theme switcher**, **single-instance window focus**, hardened `clamd`/quarantine security, and **ClamAV Windows `1.5.5`** verification. See [What Changed in v3.3.0](docs/RELEASE_NOTES_3.3.0.md) for a beginner-friendly guide.
+
 
 ---
 

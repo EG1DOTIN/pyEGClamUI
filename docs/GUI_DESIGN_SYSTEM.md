@@ -8,10 +8,10 @@ This document provides a comprehensive, code-independent architectural reference
 
 Security applications are frequently burdened with outdated, uninspired user interfaces. pyEGClamUI adheres to modern, premium desktop design standards:
 
-* **Rich Aesthetics**: A cohesive, professional dark theme built upon tailored Zinc/Slate color scales with luminous Emerald (`#00DC82`), Amber (`#F59E0B`), and Crimson (`#EF4444`) semantic accents.
-* **Fluid Micro-Interactions**: Hover transitions, dynamic badge animations, smooth progress indicators, and custom toggle switches provide immediate tactile feedback.
-* **Responsive Fluid Layouts**: All tabs and dialogs resize fluidly across varying display geometries without clipped labels or awkward horizontal scrollbars.
-* **Platform Titlebar Integration**: Interacts directly with Windows Desktop Window Manager (`dwmapi.dll`) to enforce dark titlebars and rounded window corners on Windows 10/11.
+* **Rich Dual Themes (`v3.3.0`)**: Supports both **Dark** (`DARK_THEME_QSS`) and **Light** (`LIGHT_THEME_QSS`) themes via `get_theme_qss(theme_name)`, switchable live under **Settings → Appearance Theme** and saved in `config.json`.
+* **Fluid Micro-Interactions**: Hover transitions, dynamic badge animations, smooth progress indicators, and throttled ~10 Hz scan tickers keep the UI responsive even during high-speed daemon scans.
+* **Single-Instance Focus (`v3.3.0`)**: A `QLocalServer` guard ensures relaunching the app focuses the existing dashboard instead of creating duplicate tray icons.
+* **Platform Titlebar Integration**: Interacts directly with Windows Desktop Window Manager (`dwmapi.dll`) via `apply_window_theme(window, theme)` to match dark or light window captions on Windows 10/11.
 * **Thread-Safe Architecture**: The main GUI event loop is never blocked by disk I/O, subprocesses, or network operations. All background events communicate strictly via **Qt Signals & Slots**.
 
 ---
@@ -54,13 +54,7 @@ Visual styles are centralized in [`styles.py`](../src/pyegclamui/gui/styles.py) 
 
 ### High-DPI Support
 
-To ensure razor-sharp typography and crisp vector iconography on 4K and Retina displays, the application configures Qt DPI attributes prior to creating `QApplication`:
-
-```python
-QApplication.setHighDpiScaleFactorRoundingPolicy(
-    Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
-)
-```
+Qt 6 enables High-DPI scaling and high-DPI pixmaps by default, so deprecated Qt 5 attributes (`AA_EnableHighDpiScaling`, `AA_UseHighDpiPixmaps`) were removed in `v3.3.0`. Vector icons are generated on the fly via [`IconFactory`](../src/pyegclamui/gui/icons.py), whose `_get_dpr(screen=None)` helper accepts an optional `QScreen` for mixed-DPI multi-monitor setups.
 
 ### Windows Native Dark Titlebar (`DWMWA_USE_IMMERSIVE_DARK_MODE`)
 

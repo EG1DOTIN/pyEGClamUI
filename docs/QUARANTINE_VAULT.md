@@ -2,6 +2,9 @@
 
 This document provides a comprehensive, code-independent architectural reference for the Quarantine Vault and Threat Remediation subsystem in **pyEGClamUI**. It explains the isolation file structure, non-executable neutralization, SHA-256 integrity verification, hardened access permissions, safe restoration, and unrecoverable shredding vs. Recycle Bin disposal.
 
+> [!NOTE]
+> **v3.3.0 Hardening**: Symlinks are refused during quarantine so link targets are never moved, filenames are sanitized, restore/delete check strict containment inside `quarantine_dir`, metadata JSON is written atomically, and both `.quarantine` files and `.json` manifests are locked to `0o600` on POSIX.
+
 ---
 
 ## 1. Architectural Overview & Philosophy

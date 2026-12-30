@@ -2,6 +2,9 @@
 
 This document provides a comprehensive, code-independent architectural reference for the Real-Time Protection and Filesystem Monitoring subsystem in **pyEGClamUI**. It details the strict two-directory cap, watchdog kernel integration, debouncing mechanics, file lock probing, resident daemon (`clamd`) scan acceleration, and automated threat remediation.
 
+> [!NOTE]
+> **v3.3.0 Upgrades**: `DebouncedScanHandler` now caps queued paths at `5,000` entries to bound memory during bulk archive extractions, dispatches scans via a bounded `ThreadPoolExecutor(max_workers=2)` with per-path in-flight deduplication (so one huge file never blocks all others), and joins/shuts down cleanly on `stop()`.
+
 ---
 
 ## 1. Architectural Overview & Philosophy

@@ -2,6 +2,9 @@
 
 This document provides a comprehensive, code-independent architectural reference for the Virus Signature Database Updater subsystem in **pyEGClamUI**. It details the `freshclam` update pipeline, CVD database files, freshness calculation heuristics, configuration generation, and update state machines.
 
+> [!NOTE]
+> **v3.3.0 Reliability Upgrades**: `is_database_recent()` returns `False` on unparseable dates, `GlobalUpdatePipeline` reports accurate failure status instead of always succeeding, skips `pip install` on frozen apps or outside `.venv`, sets `GIT_TERMINAL_PROMPT=0` for `git pull`, maps Stage 3 `freshclam` progress smoothly into `55%–85%`, and **pyEGClamUI Lite** cancels active updates on close.
+
 ---
 
 ## 1. Architectural Overview & Philosophy

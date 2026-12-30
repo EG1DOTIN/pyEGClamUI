@@ -2,6 +2,9 @@
 
 This document provides a comprehensive, code-independent guide to the background system tray daemon, window lifecycle, exit confirmation workflows, cross-platform autostart persistence, and desktop notification mechanics in **pyEGClamUI**.
 
+> [!NOTE]
+> **v3.3.0 Lifecycle Upgrades**: A `QLocalServer` single-instance guard raises and focuses the existing dashboard on relaunch, closing the window with **Minimize to tray** disabled cleanly quits the app, macOS LaunchAgent `.plist` files are generated safely via stdlib `plistlib`, and background workers stop cooperatively without `QThread.terminate()`.
+
 ---
 
 ## 1. Architectural Overview & Philosophy

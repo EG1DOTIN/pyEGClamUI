@@ -42,9 +42,9 @@ graph TD
 | Scan Profile | Target Filesystem Paths | Scope / Depth | Average Duration | Ideal Use Case |
 | :--- | :--- | :--- | :--- | :--- |
 | ⚡ **Quick Scan** | Desktop, Downloads, Documents, `%TEMP%`, Startup folder | 🟢 Check of high-priority system and user directories | Varies with directory size and file count | Daily security health check, post-download scan |
-| 🛡️ **Full System Scan** | All local drive partitions (`C:\`, `D:\` on Windows; `/home`, `/` on Linux) | 🟡 Deep scan across all accessible storage partitions | Varies with drive capacity, file volume, and disk speed | Comprehensive system audit, initial setup |
+| 🛡️ **Full System Scan** | All local drive partitions (`C:\`, `D:\` on Windows; `/`, `/home`, `/media/`, `/run/media/`, `/mnt/` on Linux; `/Volumes/` on macOS) | 🟡 Deep scan across all accessible storage partitions | Varies with drive capacity, file volume, and disk speed | Comprehensive system audit, initial setup |
 | 🎯 **Custom Scan** | User-selected file(s) or folder tree | 🟢 Target specific files, folders, or external drives | Varies with selected target size | Verifying USB drives, extracted archives, suspicious files |
-| 🧠 **Memory Scan** | Active running processes, loaded binaries & modules | 🔴 Scans active processes and loaded executable modules | Varies with running process count | Suspected memory-resident infections, rootkit verification |
+| 🧠 **Memory Scan** | Unique executable binaries backing active running processes (via `psutil`, deduplicated; unreadable/deleted PIDs skipped) | 🔴 Inspects active running program binaries (`--memory` CLI or GUI card) | Varies with running process count | Checking live programs for known malware signatures |
 
 ---
 
@@ -133,8 +133,8 @@ flowchart TD
 | `Infected files: 1` | 🛡️ **Summary** | Metric: `threats_found = 1` |
 
 > [!IMPORTANT]
-> **Zero False-Clean Guarantee**:
-> If the scan process fails to launch (e.g. ClamAV binary missing), is aborted, or encounters a fatal execution error, `clean` is strictly set to `False`, `errors_count` is incremented, and `summary_text` details the error. Both GUI tiers (`ScanDialog` and `TkinterApp`) evaluate `errors_count` and `summary_text` to guarantee execution failures are prominently displayed as crimson **Scan Error** modals/badges rather than falsely reporting clean status.
+> **Zero False-Clean Guarantee (`v3.3.0`)**:
+> `ClamScanner.scan()` inspects the scanner process exit code (`0` = clean, `1` = threat found, `2` / other = error) and never fabricates a clean file count (`len(targets)`) when zero files were scanned due to an error. Both GUI tiers (`ScanDialog` and `TkinterApp`) prominently display fatal errors as **Scan Error** states, and pressing `Escape` in `ScanDialog` stops the worker cooperatively instead of destroying a running thread.
 
 
 ---
