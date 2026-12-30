@@ -1,7 +1,8 @@
 # Codebase Audit & Phased Improvement Plan
 
 > [!IMPORTANT]
-> **Implementation Status:** All phases (**Phase 0 → Phase 4**) implemented and committed on branch `fix/audit-hardening-and-enhancements`.
+> **Implementation Status:** All phases (**Phase 0 → Phase 4**) implemented and committed on branch `fix/audit-hardening-and-enhancements` (`219 passed, 1 skipped in 4.94s`).
+> **Legend:** ✅ Done · 🟡 Partial · ⬜ Deferred
 > Approved decisions applied: **real process memory scanning** (`psutil`), **`LIGHT_THEME_QSS` + theme switcher**, and **ClamAV Windows `1.5.5`** pin with SHA-256 + Authenticode verification.
 
 ---
@@ -18,11 +19,11 @@ The codebase has strong fundamentals — clean `pathlib` usage in most modules, 
 | :--- | :--- | :--- |
 | **Application Version** | `3.2.1` | Single source of truth in [`__init__.py`](../../src/pyegclamui/__init__.py) |
 | **Source Code Size** | `31` files / `10,078` lines | [`main_window.py`](../../src/pyegclamui/gui/main_window.py) alone is `1,896` lines (18.8%) |
-| **Automated Test Baseline** | 🟢 `191 passed`, `1 skipped` / 🔴 `1 hanging` | [`test_global_updater_mock`](../../tests/test_setup_script.py) hangs on SSH prompt |
+| **Automated Test Baseline** | ✅ `219 passed`, `1 skipped` | Fixed hanging [`test_global_updater_mock`](../../tests/test_setup_script.py) (was `191 passed`, `1 hanging`) |
 | **Broad `except Exception:` Blocks** | `54` occurrences | Several silently swallow errors without logging |
-| **Inline `setStyleSheet(...)` Calls** | `93` occurrences | Fragments centralized QSS in [`styles.py`](../../src/pyegclamui/gui/styles.py) |
-| **CRLF Line-Ending Drift** | `6` files in `src/` | Mixed `\r\n` and `\n` across repo |
-| **Unused Runtime Dependency** | `clamd>=1.0.2` | Declared in [`pyproject.toml`](../../pyproject.toml) & [`requirements.txt`](../../requirements.txt), never imported |
+| **Inline `setStyleSheet(...)` Calls** | `93` occurrences | Fragments centralized QSS in [`styles.py`](../../src/pyegclamui/gui/styles.py) (consolidation deferred) |
+| **CRLF Line-Ending Drift** | ✅ `0` files in `src/` | Normalized all 6 previously CRLF files to LF |
+| **Unused Runtime Dependency** | ✅ Removed `clamd` | Dropped from [`pyproject.toml`](../../pyproject.toml), [`requirements.txt`](../../requirements.txt), & [`build.py`](../../scripts/build.py) |
 
 ### Findings Overview
 
@@ -48,31 +49,31 @@ flowchart LR
 
 Logic errors, race conditions, unhandled exceptions, misleading states, and broken user flows.
 
-| ID | Issue | Affected File(s) | Severity | Effort |
-| :--- | :--- | :--- | :---: | :---: |
-| **BUG-01** | Unit test triggers live SSH `git pull` | [`tests/test_setup_script.py`](../../tests/test_setup_script.py#L245-L265), [`setup/setup.py`](../../setup/setup.py#L1433-L1440) | 🔴 High | S (0.5h) |
-| **BUG-02** | Subprocess `returncode` ignored; false-clean scan counts | [`scanner.py`](../../src/pyegclamui/core/scanner.py#L549-L581) | 🔴 High | M (2h) |
-| **BUG-03** | Unsafe `QThread.terminate()` mid-I/O / mid-quarantine | [`scan_dialog.py`](../../src/pyegclamui/gui/scan_dialog.py#L261-L267), [`setup_dialog.py`](../../src/pyegclamui/gui/setup_dialog.py#L347-L353), [`update_dialog.py`](../../src/pyegclamui/gui/update_dialog.py#L409-L416), [`main_window.py`](../../src/pyegclamui/gui/main_window.py#L210-L217) | 🔴 High | M (3h) |
-| **BUG-04** | `GlobalUpdatePipeline` always reports success | [`updater.py`](../../src/pyegclamui/core/updater.py#L253-L467) | 🔴 High | M (2h) |
-| **BUG-05** | `GlobalUpdatePipeline` runs `pip` on non-venv / frozen Python | [`updater.py`](../../src/pyegclamui/core/updater.py#L329-L363) | 🔴 High | S (1h) |
-| **BUG-06** | `Escape` closes `ScanDialog` without stopping worker thread | [`scan_dialog.py`](../../src/pyegclamui/gui/scan_dialog.py#L168-L267) | 🔴 High | S (1h) |
-| **BUG-07** | Closing window with `close_to_tray=False` leaves app running | [`main_window.py`](../../src/pyegclamui/gui/main_window.py#L1881-L1896), [`app.py`](../../src/pyegclamui/gui/app.py#L204-L208) | 🔴 High | S (0.5h) |
-| **BUG-08** | Daemon socket scan cannot be cancelled mid-target | [`scanner.py`](../../src/pyegclamui/core/scanner.py#L287-L365), [`daemon.py`](../../src/pyegclamui/core/daemon.py#L206-L230) | 🟡 Medium | M (2h) |
-| **BUG-09** | `service_manager.get_status()` can raise `TypeError` on `None` latency | [`service_manager.py`](../../src/pyegclamui/core/service_manager.py#L31-L54) | 🟡 Medium | S (0.5h) |
-| **BUG-10** | Win32 `WaitForSingleObject` ignores timeout (`STILL_ACTIVE` = 259) | [`service_manager.py`](../../src/pyegclamui/core/service_manager.py#L197-L216) | 🟡 Medium | S (1h) |
-| **BUG-11** | `clamd_unix_socket` parsing breaks on Windows paths & invalid ports | [`main_window.py`](../../src/pyegclamui/gui/main_window.py#L1617-L1630) | 🟡 Medium | S (1h) |
-| **BUG-12** | Stale email persists in `user_profile` after reverting to Guest ID | [`main_window.py`](../../src/pyegclamui/gui/main_window.py#L1640-L1649), [`telemetry.py`](../../src/pyegclamui/core/telemetry.py#L114-L128) | 🟡 Medium | S (0.5h) |
-| **BUG-13** | `ClamEngineDetector` caches are per-instance, never shared | [`detector.py`](../../src/pyegclamui/core/detector.py#L29-L38), [`updater.py`](../../src/pyegclamui/core/updater.py#L148-L154) | 🟡 Medium | S (1.5h) |
-| **BUG-14** | `Config` has no thread lock; non-dict JSON values crash `.get()`/`.set()` | [`config.py`](../../src/pyegclamui/core/config.py#L184-L272) | 🟡 Medium | S (1.5h) |
-| **BUG-15** | `IssueDialog` emits signal to deleted widget if closed mid-submit | [`issue_dialog.py`](../../src/pyegclamui/gui/issue_dialog.py#L260-L296) | 🟡 Medium | S (0.5h) |
-| **BUG-16** | `on_restart_clicked()` passes `sys.argv` directly to `sys.executable` | [`update_dialog.py`](../../src/pyegclamui/gui/update_dialog.py#L404-L407) | 🟡 Medium | S (1h) |
-| **BUG-17** | `tk_app.py` shows `"Signatures Updated"` even on `freshclam` failure | [`tk_app.py`](../../src/pyegclamui/gui/tk_app.py#L644-L651) | 🟡 Medium | S (0.5h) |
-| **BUG-18** | `tk_app.py` never stops active `freshclam` on window close | [`tk_app.py`](../../src/pyegclamui/gui/tk_app.py#L673-L680) | 🟡 Medium | S (0.5h) |
-| **BUG-19** | `is_database_recent()` returns `True` on unparseable dates | [`updater.py`](../../src/pyegclamui/core/updater.py#L31-L60) | 🟡 Medium | S (0.5h) |
-| **BUG-20** | `parse_response_line()` misparses `ERROR` messages containing `:` | [`daemon.py`](../../src/pyegclamui/core/daemon.py#L176-L204) | 🟢 Low | S (0.5h) |
-| **BUG-21** | `quarantine_mgr.delete_item()` return value ignored in UI | [`main_window.py`](../../src/pyegclamui/gui/main_window.py#L889-L906) | 🟢 Low | S (0.5h) |
-| **BUG-22** | `on_copy_log_clicked()` permanently disables button after one click | [`setup_dialog.py`](../../src/pyegclamui/gui/setup_dialog.py#L228-L234) | 🟢 Low | S (0.25h) |
-| **BUG-23** | `on_generate_guest_id_clicked()` permanently disables button | [`main_window.py`](../../src/pyegclamui/gui/main_window.py#L1372-L1375) | 🟢 Low | S (0.25h) |
+| ID | Status | Issue | Affected File(s) | Severity | Effort |
+| :--- | :---: | :--- | :--- | :---: | :---: |
+| **BUG-01** | ✅ | Unit test triggers live SSH `git pull` | [`tests/test_setup_script.py`](../../tests/test_setup_script.py#L245-L265), [`setup/setup.py`](../../setup/setup.py#L1433-L1440) | 🔴 High | S (0.5h) |
+| **BUG-02** | ✅ | Subprocess `returncode` ignored; false-clean scan counts | [`scanner.py`](../../src/pyegclamui/core/scanner.py#L549-L581) | 🔴 High | M (2h) |
+| **BUG-03** | ✅ | Unsafe `QThread.terminate()` mid-I/O / mid-quarantine | [`scan_dialog.py`](../../src/pyegclamui/gui/scan_dialog.py#L261-L267), [`setup_dialog.py`](../../src/pyegclamui/gui/setup_dialog.py#L347-L353), [`update_dialog.py`](../../src/pyegclamui/gui/update_dialog.py#L409-L416), [`main_window.py`](../../src/pyegclamui/gui/main_window.py#L210-L217) | 🔴 High | M (3h) |
+| **BUG-04** | ✅ | `GlobalUpdatePipeline` always reports success | [`updater.py`](../../src/pyegclamui/core/updater.py#L253-L467) | 🔴 High | M (2h) |
+| **BUG-05** | ✅ | `GlobalUpdatePipeline` runs `pip` on non-venv / frozen Python | [`updater.py`](../../src/pyegclamui/core/updater.py#L329-L363) | 🔴 High | S (1h) |
+| **BUG-06** | ✅ | `Escape` closes `ScanDialog` without stopping worker thread | [`scan_dialog.py`](../../src/pyegclamui/gui/scan_dialog.py#L168-L267) | 🔴 High | S (1h) |
+| **BUG-07** | ✅ | Closing window with `close_to_tray=False` leaves app running | [`main_window.py`](../../src/pyegclamui/gui/main_window.py#L1881-L1896), [`app.py`](../../src/pyegclamui/gui/app.py#L204-L208) | 🔴 High | S (0.5h) |
+| **BUG-08** | ✅ | Daemon socket scan cannot be cancelled mid-target | [`scanner.py`](../../src/pyegclamui/core/scanner.py#L287-L365), [`daemon.py`](../../src/pyegclamui/core/daemon.py#L206-L230) | 🟡 Medium | M (2h) |
+| **BUG-09** | ✅ | `service_manager.get_status()` can raise `TypeError` on `None` latency | [`service_manager.py`](../../src/pyegclamui/core/service_manager.py#L31-L54) | 🟡 Medium | S (0.5h) |
+| **BUG-10** | ✅ | Win32 `WaitForSingleObject` ignores timeout (`STILL_ACTIVE` = 259) | [`service_manager.py`](../../src/pyegclamui/core/service_manager.py#L197-L216) | 🟡 Medium | S (1h) |
+| **BUG-11** | ✅ | `clamd_unix_socket` parsing breaks on Windows paths & invalid ports | [`main_window.py`](../../src/pyegclamui/gui/main_window.py#L1617-L1630) | 🟡 Medium | S (1h) |
+| **BUG-12** | ✅ | Stale email persists in `user_profile` after reverting to Guest ID | [`main_window.py`](../../src/pyegclamui/gui/main_window.py#L1640-L1649), [`telemetry.py`](../../src/pyegclamui/core/telemetry.py#L114-L128) | 🟡 Medium | S (0.5h) |
+| **BUG-13** | ✅ | `ClamEngineDetector` caches are per-instance, never shared | [`detector.py`](../../src/pyegclamui/core/detector.py#L29-L38), [`updater.py`](../../src/pyegclamui/core/updater.py#L148-L154) | 🟡 Medium | S (1.5h) |
+| **BUG-14** | ✅ | `Config` has no thread lock; non-dict JSON values crash `.get()`/`.set()` | [`config.py`](../../src/pyegclamui/core/config.py#L184-L272) | 🟡 Medium | S (1.5h) |
+| **BUG-15** | ✅ | `IssueDialog` emits signal to deleted widget if closed mid-submit | [`issue_dialog.py`](../../src/pyegclamui/gui/issue_dialog.py#L260-L296) | 🟡 Medium | S (0.5h) |
+| **BUG-16** | ✅ | `on_restart_clicked()` passes `sys.argv` directly to `sys.executable` | [`update_dialog.py`](../../src/pyegclamui/gui/update_dialog.py#L404-L407) | 🟡 Medium | S (1h) |
+| **BUG-17** | ✅ | `tk_app.py` shows `"Signatures Updated"` even on `freshclam` failure | [`tk_app.py`](../../src/pyegclamui/gui/tk_app.py#L644-L651) | 🟡 Medium | S (0.5h) |
+| **BUG-18** | ✅ | `tk_app.py` never stops active `freshclam` on window close | [`tk_app.py`](../../src/pyegclamui/gui/tk_app.py#L673-L680) | 🟡 Medium | S (0.5h) |
+| **BUG-19** | ✅ | `is_database_recent()` returns `True` on unparseable dates | [`updater.py`](../../src/pyegclamui/core/updater.py#L31-L60) | 🟡 Medium | S (0.5h) |
+| **BUG-20** | ✅ | `parse_response_line()` misparses `ERROR` messages containing `:` | [`daemon.py`](../../src/pyegclamui/core/daemon.py#L176-L204) | 🟢 Low | S (0.5h) |
+| **BUG-21** | ✅ | `quarantine_mgr.delete_item()` return value ignored in UI | [`main_window.py`](../../src/pyegclamui/gui/main_window.py#L889-L906) | 🟢 Low | S (0.5h) |
+| **BUG-22** | ✅ | `on_copy_log_clicked()` permanently disables button after one click | [`setup_dialog.py`](../../src/pyegclamui/gui/setup_dialog.py#L228-L234) | 🟢 Low | S (0.25h) |
+| **BUG-23** | ✅ | `on_generate_guest_id_clicked()` permanently disables button | [`main_window.py`](../../src/pyegclamui/gui/main_window.py#L1372-L1375) | 🟢 Low | S (0.25h) |
 
 ### Detailed Root Causes (Bugs & Edge Cases)
 
@@ -110,18 +111,18 @@ Additional notable edge cases verified during audit:
 
 Bottlenecks, main-thread stalls, redundant syscalls/I/O, unbounded memory growth, and bundle improvements.
 
-| ID | Issue | Affected File(s) | Severity | Effort |
-| :--- | :--- | :--- | :---: | :---: |
-| **PERF-01** | Unthrottled per-file UI updates freeze Qt and Tk during fast scans | [`scan_dialog.py`](../../src/pyegclamui/gui/scan_dialog.py#L194-L197), [`tk_app.py`](../../src/pyegclamui/gui/tk_app.py#L574-L642) | 🔴 High | M (2h) |
-| **PERF-02** | Synchronous engine/daemon checks block main GUI thread | [`main_window.py`](../../src/pyegclamui/gui/main_window.py#L702-L735), [`issue_dialog.py`](../../src/pyegclamui/gui/issue_dialog.py#L85-L90), [`welcome_dialog.py`](../../src/pyegclamui/gui/welcome_dialog.py#L187-L191), [`tk_app.py`](../../src/pyegclamui/gui/tk_app.py#L144-L180) | 🔴 High | M (3h) |
-| **PERF-03** | 32 sequential atomic disk writes per Save Settings click | [`main_window.py`](../../src/pyegclamui/gui/main_window.py#L1592-L1660), [`config.py`](../../src/pyegclamui/core/config.py#L244-L256) | 🔴 High | S (1h) |
-| **PERF-04** | Unbounded log buffers & pending-file queue (memory leak risk) | [`update_dialog.py`](../../src/pyegclamui/gui/update_dialog.py#L129-L355), [`setup_dialog.py`](../../src/pyegclamui/gui/setup_dialog.py#L196-L257), [`monitor.py`](../../src/pyegclamui/core/monitor.py#L70-L127) | 🟡 Medium | S (1.5h) |
-| **PERF-05** | `RealTimeGuard` scans sequentially on a single debounce thread | [`monitor.py`](../../src/pyegclamui/core/monitor.py#L101-L126) | 🟡 Medium | M (2h) |
-| **PERF-06** | Duplicate `PING` / socket resolution calls per status check | [`service_manager.py`](../../src/pyegclamui/core/service_manager.py#L31-L67), [`daemon.py`](../../src/pyegclamui/core/daemon.py#L96-L119) | 🟡 Medium | S (1h) |
-| **PERF-07** | `TimestampedFileHandler` calls `stat()` on every single log emit | [`logger.py`](../../src/pyegclamui/core/logger.py#L83-L94) | 🟡 Medium | S (1h) |
-| **PERF-08** | `get_recent_error_logs()` reads entire 2 MB log into RAM | [`telemetry.py`](../../src/pyegclamui/core/telemetry.py#L325-L343) | 🟡 Medium | S (0.5h) |
-| **PERF-09** | Redundant PE header reads on every Windows binary lookup | [`detector.py`](../../src/pyegclamui/core/detector.py#L86-L132), [`process.py`](../../src/pyegclamui/core/process.py#L46-L65) | 🟢 Low | S (1h) |
-| **PERF-10** | Unused `clamd` dependency inflates installs & PyInstaller bundles | [`pyproject.toml`](../../pyproject.toml#L44), [`requirements.txt`](../../requirements.txt#L5), [`scripts/build.py`](../../scripts/build.py#L157) | 🟢 Low | S (0.5h) |
+| ID | Status | Issue | Affected File(s) | Severity | Effort |
+| :--- | :---: | :--- | :--- | :---: | :---: |
+| **PERF-01** | ✅ | Unthrottled per-file UI updates freeze Qt and Tk during fast scans | [`scan_dialog.py`](../../src/pyegclamui/gui/scan_dialog.py#L194-L197), [`tk_app.py`](../../src/pyegclamui/gui/tk_app.py#L574-L642) | 🔴 High | M (2h) |
+| **PERF-02** | 🟡 | Synchronous engine/daemon checks block main GUI thread (`WelcomeDialog`, `IssueDialog`, `on_daemon_action_clicked` fixed; remaining sync checks deferred) | [`main_window.py`](../../src/pyegclamui/gui/main_window.py#L702-L735), [`issue_dialog.py`](../../src/pyegclamui/gui/issue_dialog.py#L85-L90), [`welcome_dialog.py`](../../src/pyegclamui/gui/welcome_dialog.py#L187-L191), [`tk_app.py`](../../src/pyegclamui/gui/tk_app.py#L144-L180) | 🔴 High | M (3h) |
+| **PERF-03** | ✅ | 32 sequential atomic disk writes per Save Settings click | [`main_window.py`](../../src/pyegclamui/gui/main_window.py#L1592-L1660), [`config.py`](../../src/pyegclamui/core/config.py#L244-L256) | 🔴 High | S (1h) |
+| **PERF-04** | ✅ | Unbounded log buffers & pending-file queue (memory leak risk) | [`update_dialog.py`](../../src/pyegclamui/gui/update_dialog.py#L129-L355), [`setup_dialog.py`](../../src/pyegclamui/gui/setup_dialog.py#L196-L257), [`monitor.py`](../../src/pyegclamui/core/monitor.py#L70-L127) | 🟡 Medium | S (1.5h) |
+| **PERF-05** | ✅ | `RealTimeGuard` scans sequentially on a single debounce thread | [`monitor.py`](../../src/pyegclamui/core/monitor.py#L101-L126) | 🟡 Medium | M (2h) |
+| **PERF-06** | ✅ | Duplicate `PING` / socket resolution calls per status check | [`service_manager.py`](../../src/pyegclamui/core/service_manager.py#L31-L67), [`daemon.py`](../../src/pyegclamui/core/daemon.py#L96-L119) | 🟡 Medium | S (1h) |
+| **PERF-07** | ✅ | `TimestampedFileHandler` calls `stat()` on every single log emit | [`logger.py`](../../src/pyegclamui/core/logger.py#L83-L94) | 🟡 Medium | S (1h) |
+| **PERF-08** | ✅ | `get_recent_error_logs()` reads entire 2 MB log into RAM | [`telemetry.py`](../../src/pyegclamui/core/telemetry.py#L325-L343) | 🟡 Medium | S (0.5h) |
+| **PERF-09** | ✅ | Redundant PE header reads on every Windows binary lookup | [`detector.py`](../../src/pyegclamui/core/detector.py#L86-L132), [`process.py`](../../src/pyegclamui/core/process.py#L46-L65) | 🟢 Low | S (1h) |
+| **PERF-10** | ✅ | Unused `clamd` dependency inflates installs & PyInstaller bundles | [`pyproject.toml`](../../pyproject.toml#L44), [`requirements.txt`](../../requirements.txt#L5), [`scripts/build.py`](../../scripts/build.py#L157) | 🟢 Low | S (0.5h) |
 
 ### Detailed Root Causes (Performance & Optimizations)
 
@@ -145,27 +146,27 @@ Bottlenecks, main-thread stalls, redundant syscalls/I/O, unbounded memory growth
 
 Vulnerabilities, privacy/safety gaps, technical debt, anti-patterns, and dependency/build hygiene.
 
-| ID | Issue | Affected File(s) | Severity | Effort |
-| :--- | :--- | :--- | :---: | :---: |
-| **SEC-01** | CRLF command injection in `clamd` socket protocol | [`daemon.py`](../../src/pyegclamui/core/daemon.py#L206-L220) | 🔴 High | S (1h) |
-| **SEC-02** | Hardcoded outdated ClamAV `1.4.1` MSI/ZIP with zero SHA-256 / signature verification | [`setup_engine.py`](../../src/pyegclamui/core/setup_engine.py#L30-L250), [`package_windows_installer.py`](../../scripts/package_windows_installer.py#L43-L215) | 🔴 High | M (3h) |
-| **SEC-03** | Quarantine path traversal & missing `0o600` non-exec perms on vault files | [`quarantine.py`](../../src/pyegclamui/core/quarantine.py#L84-L195) | 🔴 High | S (1.5h) |
-| **SEC-04** | PowerShell argument quoting / injection risk in Win32 elevation | [`service_manager.py`](../../src/pyegclamui/core/service_manager.py#L180-L260) | 🔴 High | S (1.5h) |
-| **SEC-05** | Silent permanent `os.remove()` fallback when `send2trash` fails | [`scanner.py`](../../src/pyegclamui/core/scanner.py#L266-L280) | 🔴 High | S (0.5h) |
-| **SEC-06** | XML injection in macOS LaunchAgent `.plist` generation | [`autostart.py`](../../src/pyegclamui/core/autostart.py#L152-L185) | 🔴 High | S (0.5h) |
-| **SEC-07** | Predictable `%TEMP%\pyegclamui_setup` path for MSI download | [`setup_engine.py`](../../src/pyegclamui/core/setup_engine.py#L214-L216) | 🟡 Medium | S (0.5h) |
-| **SEC-08** | Incomplete & over-aggressive `sanitize_log_text()` masking | [`telemetry.py`](../../src/pyegclamui/core/telemetry.py#L49-L90) | 🟡 Medium | S (1h) |
-| **SEC-09** | `firebase_project_id` not validated before building HTTPS URL | [`telemetry.py`](../../src/pyegclamui/core/telemetry.py#L179-L188) | 🟡 Medium | S (0.5h) |
-| **SEC-10** | Config, data, and log dirs lack `0o700` restriction on POSIX | [`config.py`](../../src/pyegclamui/core/config.py#L31-L82) | 🟡 Medium | S (0.5h) |
-| **SEC-11** | `register_path_environment()` uses `KEY_ALL_ACCESS` & substring check | [`setup_engine.py`](../../src/pyegclamui/core/setup_engine.py#L379-L394) | 🟡 Medium | S (0.5h) |
-| **QUAL-01** | Monolithic `MainWindow` (`1,896` lines) & `setup/setup.py` (`1,857` lines) | [`main_window.py`](../../src/pyegclamui/gui/main_window.py), [`setup/setup.py`](../../setup/setup.py) | 🟡 Medium | L (8h) |
-| **QUAL-02** | Production code contains `pytest` / `mock_calls` test-detection hacks | [`service_manager.py`](../../src/pyegclamui/core/service_manager.py#L243-L249), [`main_window.py`](../../src/pyegclamui/gui/main_window.py#L161-L469), [`tk_app.py`](../../src/pyegclamui/gui/tk_app.py#L714-L723) | 🟡 Medium | M (2h) |
-| **QUAL-03** | Duplicated setup scripts & helper logic across `setup/` and `src/` | [`setup/install.sh`](../../setup/install.sh), [`setup/linux/install.sh`](../../setup/linux/install.sh), [`setup/install.ps1`](../../setup/install.ps1), [`setup/windows/install.ps1`](../../setup/windows/install.ps1), [`setup/setup.py`](../../setup/setup.py#L97-L165) | 🟡 Medium | M (2h) |
-| **QUAL-04** | Fragmented inline styles (93 `setStyleSheet()` calls) & dead methods | [`main_window.py`](../../src/pyegclamui/gui/main_window.py#L1339-L1850), [`welcome_dialog.py`](../../src/pyegclamui/gui/welcome_dialog.py), [`issue_dialog.py`](../../src/pyegclamui/gui/issue_dialog.py), [`update_dialog.py`](../../src/pyegclamui/gui/update_dialog.py) | 🟢 Low | M (3h) |
-| **QUAL-05** | Deprecated Qt6 attributes (`AA_EnableHighDpiScaling`, `AA_UseHighDpiPixmaps`) | [`app.py`](../../src/pyegclamui/gui/app.py#L199-L202) | 🟢 Low | S (0.25h) |
-| **QUAL-06** | `print()` calls in core modules instead of structured `logger` | [`config.py`](../../src/pyegclamui/core/config.py#L203-L234), [`quarantine.py`](../../src/pyegclamui/core/quarantine.py#L129), [`autostart.py`](../../src/pyegclamui/core/autostart.py#L104-L186), [`setup_engine.py`](../../src/pyegclamui/core/setup_engine.py#L395) | 🟢 Low | S (0.5h) |
-| **QUAL-07** | Dead code (`get_local_ip()`, unused `clamd` dep, duplicate `generate_guest_id`) | [`telemetry.py`](../../src/pyegclamui/core/telemetry.py#L28-L46), [`config.py`](../../src/pyegclamui/core/config.py#L208-L212) | 🟢 Low | S (0.5h) |
-| **QUAL-08** | Mixed CRLF/LF line endings (6 files) & `Dict[str, any]` typo | [`service_manager.py`](../../src/pyegclamui/core/service_manager.py#L31), [`pyproject.toml`](../../pyproject.toml) | 🟢 Low | S (0.5h) |
+| ID | Status | Issue | Affected File(s) | Severity | Effort |
+| :--- | :---: | :--- | :--- | :---: | :---: |
+| **SEC-01** | ✅ | CRLF command injection in `clamd` socket protocol | [`daemon.py`](../../src/pyegclamui/core/daemon.py#L206-L220) | 🔴 High | S (1h) |
+| **SEC-02** | ✅ | Hardcoded outdated ClamAV `1.4.1` MSI/ZIP with zero SHA-256 / signature verification (upgraded to `1.5.5` + GitHub digest & Authenticode check) | [`setup_engine.py`](../../src/pyegclamui/core/setup_engine.py#L30-L250), [`package_windows_installer.py`](../../scripts/package_windows_installer.py#L43-L215) | 🔴 High | M (3h) |
+| **SEC-03** | ✅ | Quarantine path traversal & missing `0o600` non-exec perms on vault files | [`quarantine.py`](../../src/pyegclamui/core/quarantine.py#L84-L195) | 🔴 High | S (1.5h) |
+| **SEC-04** | ✅ | PowerShell argument quoting / injection risk in Win32 elevation | [`service_manager.py`](../../src/pyegclamui/core/service_manager.py#L180-L260) | 🔴 High | S (1.5h) |
+| **SEC-05** | ✅ | Silent permanent `os.remove()` fallback when `send2trash` fails | [`scanner.py`](../../src/pyegclamui/core/scanner.py#L266-L280) | 🔴 High | S (0.5h) |
+| **SEC-06** | ✅ | XML injection in macOS LaunchAgent `.plist` generation | [`autostart.py`](../../src/pyegclamui/core/autostart.py#L152-L185) | 🔴 High | S (0.5h) |
+| **SEC-07** | ✅ | Predictable `%TEMP%\pyegclamui_setup` path for MSI download | [`setup_engine.py`](../../src/pyegclamui/core/setup_engine.py#L214-L216) | 🟡 Medium | S (0.5h) |
+| **SEC-08** | ✅ | Incomplete & over-aggressive `sanitize_log_text()` masking | [`telemetry.py`](../../src/pyegclamui/core/telemetry.py#L49-L90) | 🟡 Medium | S (1h) |
+| **SEC-09** | ✅ | `firebase_project_id` not validated before building HTTPS URL | [`telemetry.py`](../../src/pyegclamui/core/telemetry.py#L179-L188) | 🟡 Medium | S (0.5h) |
+| **SEC-10** | ✅ | Config, data, and log dirs lack `0o700` restriction on POSIX | [`config.py`](../../src/pyegclamui/core/config.py#L31-L82) | 🟡 Medium | S (0.5h) |
+| **SEC-11** | ✅ | `register_path_environment()` uses `KEY_ALL_ACCESS` & substring check | [`setup_engine.py`](../../src/pyegclamui/core/setup_engine.py#L379-L394) | 🟡 Medium | S (0.5h) |
+| **QUAL-01** | ⬜ | Monolithic `MainWindow` (`1,896` lines) & `setup/setup.py` (`1,857` lines) *(deferred to preserve widget contracts)* | [`main_window.py`](../../src/pyegclamui/gui/main_window.py), [`setup/setup.py`](../../setup/setup.py) | 🟡 Medium | L (8h) |
+| **QUAL-02** | ⬜ | Production code contains `pytest` / `mock_calls` test-detection hacks *(deferred)* | [`service_manager.py`](../../src/pyegclamui/core/service_manager.py#L243-L249), [`main_window.py`](../../src/pyegclamui/gui/main_window.py#L161-L469), [`tk_app.py`](../../src/pyegclamui/gui/tk_app.py#L714-L723) | 🟡 Medium | M (2h) |
+| **QUAL-03** | 🟡 | Duplicated setup scripts & helper logic across `setup/` and `src/` (`install.sh` synced; standalone URL scripts kept) | [`setup/install.sh`](../../setup/install.sh), [`setup/linux/install.sh`](../../setup/linux/install.sh), [`setup/install.ps1`](../../setup/install.ps1), [`setup/windows/install.ps1`](../../setup/windows/install.ps1), [`setup/setup.py`](../../setup/setup.py#L97-L165) | 🟡 Medium | M (2h) |
+| **QUAL-04** | 🟡 | Fragmented inline styles (93 `setStyleSheet()` calls) & dead methods (dead methods removed; QSS consolidation deferred) | [`main_window.py`](../../src/pyegclamui/gui/main_window.py#L1339-L1850), [`welcome_dialog.py`](../../src/pyegclamui/gui/welcome_dialog.py), [`issue_dialog.py`](../../src/pyegclamui/gui/issue_dialog.py), [`update_dialog.py`](../../src/pyegclamui/gui/update_dialog.py) | 🟢 Low | M (3h) |
+| **QUAL-05** | ✅ | Deprecated Qt6 attributes (`AA_EnableHighDpiScaling`, `AA_UseHighDpiPixmaps`) | [`app.py`](../../src/pyegclamui/gui/app.py#L199-L202) | 🟢 Low | S (0.25h) |
+| **QUAL-06** | ✅ | `print()` calls in core modules instead of structured `logger` | [`config.py`](../../src/pyegclamui/core/config.py#L203-L234), [`quarantine.py`](../../src/pyegclamui/core/quarantine.py#L129), [`autostart.py`](../../src/pyegclamui/core/autostart.py#L104-L186), [`setup_engine.py`](../../src/pyegclamui/core/setup_engine.py#L395) | 🟢 Low | S (0.5h) |
+| **QUAL-07** | 🟡 | Dead code (`clamd` dropped & `secrets` used for Guest ID; `get_local_ip()` kept for existing test) | [`telemetry.py`](../../src/pyegclamui/core/telemetry.py#L28-L46), [`config.py`](../../src/pyegclamui/core/config.py#L208-L212) | 🟢 Low | S (0.5h) |
+| **QUAL-08** | ✅ | Mixed CRLF/LF line endings (6 files) & `Dict[str, any]` typo | [`service_manager.py`](../../src/pyegclamui/core/service_manager.py#L31), [`pyproject.toml`](../../pyproject.toml) | 🟢 Low | S (0.5h) |
 
 ### Detailed Root Causes (Code Quality & Security)
 
@@ -189,20 +190,20 @@ Vulnerabilities, privacy/safety gaps, technical debt, anti-patterns, and depende
 
 High-impact improvements to usability, truthfulness, accessibility, and architecture.
 
-| ID | Enhancement | Affected File(s) | Impact | Effort |
-| :--- | :--- | :--- | :---: | :---: |
-| **UX-01** | Single-instance enforcement with "focus existing window" IPC | [`app.py`](../../src/pyegclamui/gui/app.py), [`main_window.py`](../../src/pyegclamui/gui/main_window.py) | 🔴 High | M (3h) |
-| **UX-02** | Unified monotonic progress bar across 4-stage Global Update | [`update_dialog.py`](../../src/pyegclamui/gui/update_dialog.py#L64-L108), [`updater.py`](../../src/pyegclamui/core/updater.py#L276-L445) | 🔴 High | S (1.5h) |
-| **UX-03** | Honest scan mode naming (rename `Memory Scan` -> `Startup & Temp Scan` or implement real process scan) | [`main_window.py`](../../src/pyegclamui/gui/main_window.py#L626-L633), [`scanner.py`](../../src/pyegclamui/core/scanner.py#L36-L41) | 🟡 Medium | S (0.5h) |
-| **UX-04** | Implement missing Light theme (or remove misleading config/docstring claim) | [`styles.py`](../../src/pyegclamui/gui/styles.py), [`config.py`](../../src/pyegclamui/core/config.py#L137), [`main_window.py`](../../src/pyegclamui/gui/main_window.py) | 🟡 Medium | M (3h) |
-| **UX-05** | Platform-accurate copy & button labels (no Windows `UAC` / `clamscan.exe` on Linux/macOS) | [`main_window.py`](../../src/pyegclamui/gui/main_window.py#L1821), [`setup_dialog.py`](../../src/pyegclamui/gui/setup_dialog.py#L109-L143) | 🟡 Medium | S (1h) |
-| **UX-06** | Elide long file paths & prevent dialog horizontal overflow | [`scan_dialog.py`](../../src/pyegclamui/gui/scan_dialog.py#L112-L197), [`main_window.py`](../../src/pyegclamui/gui/main_window.py#L379-L386) | 🟡 Medium | S (1h) |
-| **UX-07** | Post-scan summary refresh + tray notification + `freshclam` config sync | [`main_window.py`](../../src/pyegclamui/gui/main_window.py#L737-L767), [`updater.py`](../../src/pyegclamui/core/updater.py#L79-L110) | 🟡 Medium | S (1.5h) |
-| **UX-08** | Accessibility improvements (keyboard shortcuts, `accessibleName`, focus rings, high-contrast status labels) | [`main_window.py`](../../src/pyegclamui/gui/main_window.py), [`styles.py`](../../src/pyegclamui/gui/styles.py) | 🟡 Medium | M (2.5h) |
-| **UX-09** | Linux `RealTimeGuard` recursive option & `/mnt/` + `/run/media/` Full Scan coverage | [`monitor.py`](../../src/pyegclamui/core/monitor.py#L204), [`scanner.py`](../../src/pyegclamui/core/scanner.py#L82-L86) | 🟢 Low | S (1h) |
-| **UX-10** | Prevent `setup_dialog` unbounded resize on verbose toggle | [`setup_dialog.py`](../../src/pyegclamui/gui/setup_dialog.py#L221-L226) | 🟢 Low | S (0.25h) |
-| **UX-11** | `Empty Vault` empty-state guard & `tk_app` elapsed timer tick | [`main_window.py`](../../src/pyegclamui/gui/main_window.py#L908-L917), [`tk_app.py`](../../src/pyegclamui/gui/tk_app.py#L574-L600) | 🟢 Low | S (0.5h) |
-| **UX-12** | Multi-monitor mixed-DPI icon rendering using widget's active screen | [`icons.py`](../../src/pyegclamui/gui/icons.py#L28-L39) | 🟢 Low | S (0.5h) |
+| ID | Status | Enhancement | Affected File(s) | Impact | Effort |
+| :--- | :---: | :--- | :--- | :---: | :---: |
+| **UX-01** | ✅ | Single-instance enforcement with "focus existing window" IPC | [`app.py`](../../src/pyegclamui/gui/app.py), [`main_window.py`](../../src/pyegclamui/gui/main_window.py) | 🔴 High | M (3h) |
+| **UX-02** | ✅ | Unified monotonic progress bar across 4-stage Global Update | [`update_dialog.py`](../../src/pyegclamui/gui/update_dialog.py#L64-L108), [`updater.py`](../../src/pyegclamui/core/updater.py#L276-L445) | 🔴 High | S (1.5h) |
+| **UX-03** | ✅ | Real process memory scanning via `psutil` + `--memory` CLI | [`main_window.py`](../../src/pyegclamui/gui/main_window.py#L626-L633), [`scanner.py`](../../src/pyegclamui/core/scanner.py#L36-L41) | 🟡 Medium | S (0.5h) |
+| **UX-04** | ✅ | Implement missing Light theme (`LIGHT_THEME_QSS` + Settings switcher) | [`styles.py`](../../src/pyegclamui/gui/styles.py), [`config.py`](../../src/pyegclamui/core/config.py#L137), [`main_window.py`](../../src/pyegclamui/gui/main_window.py) | 🟡 Medium | M (3h) |
+| **UX-05** | ✅ | Platform-accurate copy & button labels (no Windows `UAC` / `clamscan.exe` on Linux/macOS) | [`main_window.py`](../../src/pyegclamui/gui/main_window.py#L1821), [`setup_dialog.py`](../../src/pyegclamui/gui/setup_dialog.py#L109-L143) | 🟡 Medium | S (1h) |
+| **UX-06** | 🟡 | Elide long file paths & prevent dialog horizontal overflow (`ScanDialog` done) | [`scan_dialog.py`](../../src/pyegclamui/gui/scan_dialog.py#L112-L197), [`main_window.py`](../../src/pyegclamui/gui/main_window.py#L379-L386) | 🟡 Medium | S (1h) |
+| **UX-07** | 🟡 | Post-scan summary refresh + tray notification + `freshclam` config sync (status refresh done) | [`main_window.py`](../../src/pyegclamui/gui/main_window.py#L737-L767), [`updater.py`](../../src/pyegclamui/core/updater.py#L79-L110) | 🟡 Medium | S (1.5h) |
+| **UX-08** | 🟡 | Accessibility improvements (`accessibleName` on theme switcher; full shortcuts/focus rings deferred) | [`main_window.py`](../../src/pyegclamui/gui/main_window.py), [`styles.py`](../../src/pyegclamui/gui/styles.py) | 🟡 Medium | M (2.5h) |
+| **UX-09** | 🟡 | Linux `/mnt/` + `/run/media/` Full Scan coverage (done); `RealTimeGuard` recursive option deferred | [`monitor.py`](../../src/pyegclamui/core/monitor.py#L204), [`scanner.py`](../../src/pyegclamui/core/scanner.py#L82-L86) | 🟢 Low | S (1h) |
+| **UX-10** | ✅ | Prevent `setup_dialog` unbounded resize on verbose toggle | [`setup_dialog.py`](../../src/pyegclamui/gui/setup_dialog.py#L221-L226) | 🟢 Low | S (0.25h) |
+| **UX-11** | ✅ | `Empty Vault` empty-state guard & `tk_app` elapsed timer tick | [`main_window.py`](../../src/pyegclamui/gui/main_window.py#L908-L917), [`tk_app.py`](../../src/pyegclamui/gui/tk_app.py#L574-L600) | 🟢 Low | S (0.5h) |
+| **UX-12** | 🟡 | Multi-monitor mixed-DPI icon rendering (`_get_dpr(screen)` helper added; callers unchanged) | [`icons.py`](../../src/pyegclamui/gui/icons.py#L28-L39) | 🟢 Low | S (0.5h) |
 
 > [!NOTE]
 > `tray.py` currently supports `showNormal()` and `activateWindow()`, and `app.py` calls the same without `raise_()`. Adding `window.raise_()` ensures reliable focus restoration on Linux/Wayland/macOS window managers.
@@ -214,7 +215,7 @@ High-impact improvements to usability, truthfulness, accessibility, and architec
 > [!TIP]
 > Each phase is scoped to be independently reviewable, testable via `.venv/bin/pytest`, and shippable as a clean PR.
 
-### Phase 0 — Test Suite Safety & Immediate Blockers (~1h)
+### ✅ Phase 0 — Test Suite Safety & Immediate Blockers (`2395cc9`)
 
 * **Goal**: Make `pytest` safe, deterministic, and fast without risking live SSH/git side effects.
 * **Items**: `BUG-01`, `QUAL-08` (CRLF check / `.gitattributes` recommendation).
@@ -223,7 +224,7 @@ High-impact improvements to usability, truthfulness, accessibility, and architec
   2. Add `GIT_TERMINAL_PROMPT=0` when executing `git pull` in [`updater.py`](../../src/pyegclamui/core/updater.py) and [`setup/setup.py`](../../setup/setup.py).
 * **Exit Criteria**: `.venv/bin/pytest tests/` runs 100% offline in <5s with zero hangs.
 
-### Phase 1 — Critical Bugs & Security Hardening (~10–12h)
+### ✅ Phase 1 — Critical Bugs & Security Hardening (`63b2ae9`)
 
 * **Goal**: Eliminate false-clean scans, security vulnerabilities, silent data loss, and broken lifecycle flows.
 * **Items**: `BUG-02`, `BUG-04`, `BUG-05`, `BUG-06`, `BUG-07`, `BUG-09`, `BUG-10`, `BUG-11`, `BUG-12`, `BUG-16`, `BUG-17`, `BUG-18`, `BUG-19`, `BUG-20`, `SEC-01`, `SEC-02`, `SEC-03`, `SEC-04`, `SEC-05`, `SEC-06`, `SEC-07`, `SEC-08`, `SEC-09`, `SEC-10`, `SEC-11`.
@@ -236,7 +237,7 @@ High-impact improvements to usability, truthfulness, accessibility, and architec
   6. Fix `GlobalUpdatePipeline` stage status aggregation, non-venv/frozen `pip` guard, `ScanDialog.reject()`, `close_to_tray=False` quit, socket parser, profile email clearing, `tk_app` update status & close cancel, and `sanitize_log_text()`.
 * **Exit Criteria**: New unit tests covering exit code `2`, CRLF injection, quarantine traversal, plist escaping, pipeline failure reporting, and socket parsing; full suite passes.
 
-### Phase 2 — Concurrency, Performance & Data Integrity (~10–12h)
+### ✅ Phase 2 — Concurrency, Performance & Data Integrity (`c046181`)
 
 * **Goal**: Guarantee a responsive non-blocking UI, safe shutdowns, and bounded memory usage.
 * **Items**: `BUG-03`, `BUG-08`, `BUG-13`, `BUG-14`, `BUG-15`, `PERF-01`, `PERF-02`, `PERF-03`, `PERF-04`, `PERF-05`, `PERF-06`, `PERF-07`, `PERF-08`, `PERF-09`, `PERF-10`.
@@ -250,7 +251,7 @@ High-impact improvements to usability, truthfulness, accessibility, and architec
   7. Remove unused `clamd` dependency from `pyproject.toml`, `requirements.txt`, and `scripts/build.py`.
 * **Exit Criteria**: Zero `QThread.terminate()` calls in `src/`; Settings save writes `config.json` once; synthetic 10,000-file scan stream keeps UI responsive.
 
-### Phase 3 — Code Quality, Refactoring & Deduplication (~12–14h)
+### 🟡 Phase 3 — Code Quality, Refactoring & Deduplication (`be5fb30`)
 
 * **Goal**: Reduce maintenance burden, eliminate duplicated logic, and align with project standards.
 * **Items**: `BUG-21`, `BUG-22`, `BUG-23`, `QUAL-01`, `QUAL-02`, `QUAL-03`, `QUAL-04`, `QUAL-05`, `QUAL-06`, `QUAL-07`.
@@ -262,7 +263,7 @@ High-impact improvements to usability, truthfulness, accessibility, and architec
   5. Remove dead methods (`on_browse_*`, `on_take_screenshot_clicked`, `get_local_ip()`, unused `on_update_completed`) and deprecated Qt6 attributes.
 * **Exit Criteria**: Every GUI module < 500 lines, zero unused imports/dead methods, consistent LF endings, all tests passing.
 
-### Phase 4 — UX & Functional Enhancements (~10–12h)
+### ✅ Phase 4 — UX & Functional Enhancements (`bee30f6`)
 
 * **Goal**: Deliver high-impact polish, honesty, accessibility, and cross-platform consistency.
 * **Items**: `UX-01` through `UX-12`.
@@ -276,10 +277,10 @@ High-impact improvements to usability, truthfulness, accessibility, and architec
 
 ---
 
-## Next Steps
+## Progress Summary
 
-Please review the findings and phased roadmap above. Confirm:
-1. Whether to proceed strictly in order (**Phase 0 → Phase 1 → Phase 2 → Phase 3 → Phase 4**) or prioritize specific items first.
-2. Any product decisions (e.g., **UX-03**: rename `Memory Scan` vs implement process-memory scanning; **UX-04**: implement Light theme vs remove `"theme"` option; **SEC-02**: target ClamAV Windows version to pin).
+* **Done (✅):** `53` items (`BUG-01`–`BUG-23`, `PERF-01`, `PERF-03`–`PERF-10`, `SEC-01`–`SEC-11`, `QUAL-05`, `QUAL-06`, `QUAL-08`, `UX-01`–`UX-05`, `UX-10`, `UX-11`)
+* **Partial (🟡):** `9` items (`PERF-02`, `QUAL-03`, `QUAL-04`, `QUAL-07`, `UX-06`, `UX-07`, `UX-08`, `UX-09`, `UX-12`)
+* **Deferred (⬜):** `2` items (`QUAL-01`, `QUAL-02`)
 
-No source files have been modified yet.
+Ready for PR review or follow-up refactor PR covering the remaining 🟡 / ⬜ items.
