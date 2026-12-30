@@ -236,18 +236,18 @@ class IssueDialog(QDialog):
 
         logs_snippet = ""
         if include_logs:
-            logs_snippet = self.telemetry_mgr.get_recent_error_logs(max_lines=40)
+            logs_snippet = sanitize_log_text(self.telemetry_mgr.get_recent_error_logs(max_lines=40))
             logs_snippet = f"\n<details><summary>Sanitized Error Log</summary>\n\n```text\n{logs_snippet}\n```\n</details>\n"
 
         markdown_report = (
             f"### Bug Description\n{description or '*(No description provided)*'}\n\n"
             f"### Environment & Diagnostics\n"
-            f"{self.specs_summary}\n"
+            f"{sanitize_log_text(self.specs_summary)}\n"
             f"{logs_snippet}"
         )
 
         clipboard = QGuiApplication.clipboard()
-        clipboard.setText(sanitize_log_text(markdown_report))
+        clipboard.setText(markdown_report)
 
         QMessageBox.information(
             self,

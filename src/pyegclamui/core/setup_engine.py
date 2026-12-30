@@ -4,10 +4,13 @@ Handles universal engine installation, PATH registration, and freshclam configur
 """
 
 import argparse
+import hashlib
+import json
 import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import urllib.request
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
@@ -22,12 +25,20 @@ from pyegclamui.core.process import (
     spawn_hidden_process,
 )
 
+# Single source of truth for pinned latest stable ClamAV Windows release
+CLAMAV_WINDOWS_VERSION = "1.5.5"
+CLAMAV_GITHUB_RELEASES_API = "https://api.github.com/repos/Cisco-Talos/clamav/releases/tags"
+
 
 class ClamEngineInstaller:
     """Automates ClamAV engine installation and initial database setup."""
 
     CLAMAV_WINGET_ID = "Cisco.ClamAV"
-    FALLBACK_MSI_URL = "https://www.clamav.net/downloads/production/clamav-1.4.1.win.x64.msi"
+    CLAMAV_VERSION = CLAMAV_WINDOWS_VERSION
+    FALLBACK_MSI_FILENAME = f"clamav-{CLAMAV_WINDOWS_VERSION}.win.x64.msi"
+    FALLBACK_MSI_URL = (
+        f"https://www.clamav.net/downloads/production/{FALLBACK_MSI_FILENAME}"
+    )
 
     def __init__(self):
         self.detector = ClamEngineDetector()
@@ -204,78 +215,165 @@ class ClamEngineInstaller:
 
         return False, "Winget package installation did not succeed."
 
+    @staticmethod
+    def compute_sha256(file_path: Path) -> str:
+        """Computes lowercase hex SHA-256 checksum for a downloaded artifact."""
+        with open(file_path, "rb") as f:
+            if hasattr(hashlib, "file_digest"):
+                return hashlib.file_digest(f, "sha256").hexdigest()
+            digest = hashlib.sha256()
+            for chunk in iter(lambda: f.read(65536), b""):
+                digest.update(chunk)
+            return digest.hexdigest()
+
+    @classmethod
+    def fetch_release_asset_sha256(
+        cls,
+        version: str = CLAMAV_WINDOWS_VERSION,
+        asset_name: Optional[str] = None,
+        timeout: float = 10.0,
+    ) -> Optional[str]:
+        """Queries official Cisco-Talos/clamav GitHub release metadata for SHA-256 digest."""
+        target_name = asset_name or cls.FALLBACK_MSI_FILENAME
+        url = f"{CLAMAV_GITHUB_RELEASES_API}/clamav-{version}"
+        try:
+            req = urllib.request.Request(
+                url,
+                headers={
+                    "Accept": "application/vnd.github+json",
+                    "User-Agent": f"pyEGClamUI-Setup/{__version__}",
+                },
+            )
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                release = json.loads(resp.read().decode("utf-8"))
+            for asset in release.get("assets", []):
+                if asset.get("name") == target_name:
+                    digest = str(asset.get("digest", ""))
+                    if digest.startswith("sha256:"):
+                        return digest.split(":", 1)[1].strip().lower()
+        except Exception:
+            return None
+        return None
+
+    @staticmethod
+    def verify_windows_authenticode(file_path: Path) -> Tuple[bool, str]:
+        """Verifies Windows Authenticode digital signature before executing downloaded MSI."""
+        if sys.platform != "win32":
+            return True, "Skipped (non-Windows)"
+        escaped = str(file_path).replace("'", "''")
+        ps_cmd = [
+            "powershell.exe",
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            (
+                f"$sig = Get-AuthenticodeSignature -LiteralPath '{escaped}'; "
+                "Write-Output ($sig.Status.ToString() + '|' + $sig.SignerCertificate.Subject)"
+            ),
+        ]
+        try:
+            res = run_hidden_process(ps_cmd, capture_output=True, timeout=20)
+            out = (res.stdout or "").strip()
+            status, _, signer = out.partition("|")
+            if status.strip() == "Valid":
+                return True, signer.strip() or "Valid Authenticode signature"
+            return False, f"Authenticode verification failed (status: {status or 'Unknown'})."
+        except Exception as e:
+            return False, f"Could not verify Authenticode signature: {e}"
+
     def _install_via_msi(
         self,
         on_status: Optional[Callable[[str], None]] = None,
         on_progress: Optional[Callable[[int], None]] = None,
         on_log: Optional[Callable[[str], None]] = None,
     ) -> Tuple[bool, str]:
-        """Downloads official MSI installer and runs quiet installation."""
-        temp_dir = Path(os.getenv("TEMP", "C:/Windows/Temp")) / "pyegclamui_setup"
-        temp_dir.mkdir(parents=True, exist_ok=True)
-        msi_path = temp_dir / "clamav_installer.msi"
-
+        """Downloads official MSI installer into isolated temp dir, verifies integrity, and installs."""
         try:
-            if on_status:
-                on_status(f"Downloading ClamAV MSI from {self.FALLBACK_MSI_URL}...")
-            if on_log:
-                on_log(f"[*] Starting download from {self.FALLBACK_MSI_URL} to {msi_path}")
-
-            req = urllib.request.Request(
-                self.FALLBACK_MSI_URL,
-                headers={"User-Agent": f"pyEGClamUI-Setup/{__version__}"},
-            )
-            with urllib.request.urlopen(req, timeout=60) as resp, open(msi_path, "wb") as out_f:
-                total_size = int(resp.headers.get("Content-Length", "0") or 0)
-                downloaded = 0
-                while True:
-                    if self.is_cancelling:
-                        return False, "Installation cancelled by user."
-                    chunk = resp.read(65536)
-                    if not chunk:
-                        break
-                    out_f.write(chunk)
-                    downloaded += len(chunk)
-                    if total_size > 0 and on_progress:
-                        percent = int(40 + (downloaded / total_size) * 30)
-                        on_progress(min(percent, 70))
-
-            # Verify OLE compound file header (MSI magic bytes)
-            with open(msi_path, "rb") as chk_f:
-                magic = chk_f.read(8)
-            if magic[:4] != b"\xD0\xCF\x11\xE0":
-                return False, "Downloaded MSI installer is invalid or corrupted."
-
-            if on_status:
-                on_status("Installing ClamAV (msiexec)...")
-            if on_log:
-                on_log("[*] Download complete. Executing msiexec.exe /qn...")
-            if on_progress:
-                on_progress(75)
-
-            # Run msiexec quietly and completely hidden
-            cmd = ["msiexec.exe", "/i", str(msi_path), "/qn", "/norestart"]
-            res = run_hidden_process(cmd, capture_output=True, timeout=180)
-
-            if res.returncode == 0:
+            with tempfile.TemporaryDirectory(prefix="pyegclamui_setup_") as tmp_dir_str:
+                msi_path = Path(tmp_dir_str) / self.FALLBACK_MSI_FILENAME
+                if on_status:
+                    on_status(f"Downloading ClamAV MSI from {self.FALLBACK_MSI_URL}...")
                 if on_log:
-                    on_log("[+] msiexec completed successfully.")
-                self._post_install_configure(on_status, on_progress, on_log)
-                return True, "ClamAV MSI installed successfully."
-            else:
+                    on_log(f"[*] Starting download from {self.FALLBACK_MSI_URL} to {msi_path}")
+
+                req = urllib.request.Request(
+                    self.FALLBACK_MSI_URL,
+                    headers={"User-Agent": f"pyEGClamUI-Setup/{__version__}"},
+                )
+                with urllib.request.urlopen(req, timeout=60) as resp, open(msi_path, "wb") as out_f:
+                    total_size = int(resp.headers.get("Content-Length", "0") or 0)
+                    downloaded = 0
+                    while True:
+                        if self.is_cancelling:
+                            return False, "Installation cancelled by user."
+                        chunk = resp.read(65536)
+                        if not chunk:
+                            break
+                        out_f.write(chunk)
+                        downloaded += len(chunk)
+                        if total_size > 0 and on_progress:
+                            percent = int(40 + (downloaded / total_size) * 30)
+                            on_progress(min(percent, 70))
+
+                # 1. Verify OLE compound file header (MSI magic bytes)
+                with open(msi_path, "rb") as chk_f:
+                    magic = chk_f.read(8)
+                if magic[:4] != b"\xD0\xCF\x11\xE0":
+                    return False, "Downloaded MSI installer is invalid or corrupted."
+
+                # 2. Verify SHA-256 digest against official Cisco-Talos GitHub release metadata
+                actual_sha256 = self.compute_sha256(msi_path)
+                expected_sha256 = self.fetch_release_asset_sha256(
+                    version=self.CLAMAV_VERSION,
+                    asset_name=self.FALLBACK_MSI_FILENAME,
+                )
+                if expected_sha256:
+                    if actual_sha256 != expected_sha256:
+                        return False, (
+                            "MSI SHA-256 checksum mismatch! Expected "
+                            f"{expected_sha256}, got {actual_sha256}. Aborting install."
+                        )
+                    if on_log:
+                        on_log(f"[+] SHA-256 verified: {actual_sha256}")
+                else:
+                    if on_log:
+                        on_log(
+                            f"[!] Official SHA-256 metadata unreachable; computed {actual_sha256}. "
+                            "Proceeding with Authenticode signature verification."
+                        )
+
+                # 3. Verify Windows Authenticode digital signature before execution
+                sig_ok, sig_info = self.verify_windows_authenticode(msi_path)
+                if not sig_ok:
+                    return False, f"Aborting MSI installation: {sig_info}"
                 if on_log:
-                    on_log(f"[!] msiexec failed ({res.returncode}): {res.stderr}")
-                return False, f"msiexec failed with exit code {res.returncode}: {res.stderr}"
+                    on_log(f"[+] Signature verification: {sig_info}")
+
+                if on_status:
+                    on_status("Installing ClamAV (msiexec)...")
+                if on_log:
+                    on_log("[*] Download verified. Executing msiexec.exe /qn...")
+                if on_progress:
+                    on_progress(75)
+
+                # Run msiexec quietly and completely hidden
+                cmd = ["msiexec.exe", "/i", str(msi_path), "/qn", "/norestart"]
+                res = run_hidden_process(cmd, capture_output=True, timeout=180)
+
+                if res.returncode == 0:
+                    if on_log:
+                        on_log("[+] msiexec completed successfully.")
+                    self._post_install_configure(on_status, on_progress, on_log)
+                    return True, "ClamAV MSI installed successfully."
+                else:
+                    if on_log:
+                        on_log(f"[!] msiexec failed ({res.returncode}): {res.stderr}")
+                    return False, f"msiexec failed with exit code {res.returncode}: {res.stderr}"
         except Exception as e:
             if on_log:
                 on_log(f"[!] MSI installer exception: {e}")
             return False, f"Failed to download or install ClamAV MSI: {e}"
-        finally:
-            if msi_path.exists():
-                try:
-                    msi_path.unlink()
-                except Exception:
-                    pass
 
     def _post_install_configure(
         self,
@@ -371,21 +469,25 @@ class ClamEngineInstaller:
         Ensures clamav_dir is present in the current session PATH and Windows User PATH registry.
         """
         dir_str = str(clamav_dir.resolve())
+        norm_target = dir_str.rstrip("\\/").lower()
         current_path = os.environ.get("PATH", "")
-        if dir_str.lower() not in current_path.lower():
-            os.environ["PATH"] = f"{dir_str};{current_path}"
+        existing_entries = [p.strip().rstrip("\\/").lower() for p in current_path.split(os.pathsep) if p.strip()]
+        if norm_target not in existing_entries:
+            os.environ["PATH"] = f"{dir_str}{os.pathsep}{current_path}"
 
         if sys.platform == "win32":
             try:
                 import winreg
-                key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Environment", 0, winreg.KEY_ALL_ACCESS)
+                access = winreg.KEY_READ | winreg.KEY_SET_VALUE
+                key = winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Environment", 0, access)
                 try:
                     try:
                         user_path, _ = winreg.QueryValueEx(key, "Path")
                     except FileNotFoundError:
                         user_path = ""
 
-                    if dir_str.lower() not in user_path.lower():
+                    user_entries = [p.strip().rstrip("\\/").lower() for p in user_path.split(";") if p.strip()]
+                    if norm_target not in user_entries:
                         new_user_path = f"{user_path};{dir_str}" if user_path else dir_str
                         winreg.SetValueEx(key, "Path", 0, winreg.REG_EXPAND_SZ, new_user_path)
                 finally:

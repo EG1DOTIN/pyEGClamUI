@@ -401,8 +401,15 @@ class ClamGlobalUpdateDialog(QDialog):
         self.reject()
 
     def on_restart_clicked(self):
-        """Restarts pyEGClamUI application."""
-        QProcess.startDetached(sys.executable, sys.argv)
+        """Restarts pyEGClamUI application cleanly regardless of launch mode."""
+        if getattr(sys, "frozen", False):
+            QProcess.startDetached(sys.executable, sys.argv[1:])
+        else:
+            argv0 = sys.argv[0] if sys.argv else ""
+            if argv0 and argv0.endswith(".py"):
+                QProcess.startDetached(sys.executable, [argv0, *sys.argv[1:]])
+            else:
+                QProcess.startDetached(sys.executable, ["-m", "pyegclamui", *sys.argv[1:]])
         QGuiApplication.quit()
 
     def closeEvent(self, event):

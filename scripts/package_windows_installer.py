@@ -38,9 +38,12 @@ def get_version() -> str:
             return m.group(1).strip()
     raise RuntimeError(f"Unable to extract __version__ from {init_py}")
 
+from pyegclamui.core.setup_engine import CLAMAV_WINDOWS_VERSION, ClamEngineInstaller
+
 VERSION = get_version()
 EMBED_PYTHON_URL = "https://www.python.org/ftp/python/3.12.3/python-3.12.3-embed-amd64.zip"
-CLAMAV_WIN_URL = "https://www.clamav.net/downloads/production/clamav-1.4.1.win.x64.zip"
+CLAMAV_WIN_ZIP_NAME = f"clamav-{CLAMAV_WINDOWS_VERSION}.win.x64.zip"
+CLAMAV_WIN_URL = f"https://www.clamav.net/downloads/production/{CLAMAV_WIN_ZIP_NAME}"
 
 BUILD_DIR = REPO_ROOT / "build"
 CACHE_DIR = BUILD_DIR / "cache"
@@ -205,10 +208,22 @@ def bundle_clamav_engine(target_engine_dir: Path):
         log("Local ClamAV binaries bundled successfully (development symbols excluded).")
         return
 
-    # 2. Otherwise download official ClamAV Windows release
-    cache_clamav = CACHE_DIR / "clamav-1.4.1.win.x64.zip"
+    # 2. Otherwise download official ClamAV Windows release and verify SHA-256
+    cache_clamav = CACHE_DIR / CLAMAV_WIN_ZIP_NAME
     try:
         download_file(CLAMAV_WIN_URL, cache_clamav)
+        expected_sha256 = ClamEngineInstaller.fetch_release_asset_sha256(
+            version=CLAMAV_WINDOWS_VERSION,
+            asset_name=CLAMAV_WIN_ZIP_NAME,
+        )
+        actual_sha256 = ClamEngineInstaller.compute_sha256(cache_clamav)
+        if expected_sha256 and actual_sha256 != expected_sha256:
+            cache_clamav.unlink(missing_ok=True)
+            raise RuntimeError(
+                f"ClamAV ZIP SHA-256 mismatch! Expected {expected_sha256}, got {actual_sha256}"
+            )
+        if expected_sha256:
+            log(f"Verified ClamAV ZIP SHA-256: {actual_sha256}")
         with zipfile.ZipFile(cache_clamav, "r") as z:
             z.extractall(target_engine_dir)
         # Flatten if extracted into subfolder

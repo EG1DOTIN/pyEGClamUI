@@ -126,7 +126,11 @@ class ClamScanner:
             args.extend(["--database", str(db_dir.resolve())])
 
         # File size limits
-        max_size_mb = self.config.get("scan_settings", "max_file_size_mb", default=50)
+        raw_max_size = self.config.get("scan_settings", "max_file_size_mb", default=50)
+        try:
+            max_size_mb = int(raw_max_size) if raw_max_size is not None else 0
+        except (TypeError, ValueError):
+            max_size_mb = 50
         if max_size_mb > 0:
             args.append(f"--max-filesize={max_size_mb}M")
 
@@ -267,17 +271,14 @@ class ClamScanner:
 
     def _remediate_threat(self, file_path: str, threat_name: str, action_preference: int) -> str:
         """Applies configured remediation action (Report, Trash, or Quarantine)."""
-        if action_preference == 2:  # Delete / Trash
+        if action_preference == 2:  # Delete / Trash (never silently fall back to permanent delete)
             try:
                 from send2trash import send2trash
                 send2trash(file_path)
                 return "Moved to Trash"
-            except Exception:
-                try:
-                    os.remove(file_path)
-                    return "Deleted"
-                except Exception as ex:
-                    return f"Delete Failed ({ex})"
+            except Exception as ex:
+                logger.warning("Failed to move '%s' to Trash: %s", file_path, ex)
+                return f"Trash Failed ({ex})"
         elif action_preference == 3:  # Quarantine
             q_item = self.quarantine_mgr.quarantine_file(file_path, threat_name)
             return "Quarantined" if q_item else "Quarantine Failed"
@@ -505,6 +506,8 @@ class ClamScanner:
         action_preference = self.config.get("preferences", "action_on_threat", default=3)
 
         # Output parser loop
+        exit_code: Optional[int] = None
+        last_error_line = ""
         try:
             if self.current_process.stdout:
                 for line in iter(self.current_process.stdout.readline, ""):
@@ -538,7 +541,15 @@ class ClamScanner:
 
                     elif ptype == "error":
                         report.errors_count += 1
-                        report.errors_list.append({"path": parsed.get("path", ""), "error": parsed.get("error", "")})
+                        err_text = parsed.get("error", "")
+                        if err_text:
+                            last_error_line = err_text
+                        report.errors_list.append({"path": parsed.get("path", ""), "error": err_text})
+
+                    elif ptype == "raw":
+                        raw_text = parsed.get("text", "")
+                        if raw_text.startswith(("ERROR:", "LibClamAV Error:")):
+                            last_error_line = raw_text
 
                     elif ptype == "summary_scanned_files":
                         report.scanned_files = parsed["count"]
@@ -558,6 +569,7 @@ class ClamScanner:
                         pass
                 try:
                     self.current_process.wait()
+                    exit_code = self.current_process.returncode
                 except Exception:
                     pass
             report.end_time = datetime.now()
@@ -565,13 +577,13 @@ class ClamScanner:
             self.is_running = False
             self.current_process = None
 
-        if (
-            report.scanned_files == 0
-            and not report.cancelled
-            and not report.threats_found
-            and report.errors_count == 0
-        ):
-            report.scanned_files = len(targets)
+        # Validate scanner exit code (ClamAV: 0=clean, 1=virus found, 2=error)
+        if not report.cancelled and exit_code is not None and exit_code not in (0, 1):
+            detail = last_error_line or f"Scanner process exited with code {exit_code}."
+            report.errors_count = max(report.errors_count, 1)
+            report.errors_list.append({"path": "", "error": detail})
+            report.summary_text = f"Error: {detail}"
+            logger.error("Scanner '%s' exited with code %s: %s", engine_label, exit_code, detail)
 
         log_scan_report(
             scan_type=report.scan_type,

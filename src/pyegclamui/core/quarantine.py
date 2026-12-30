@@ -6,13 +6,20 @@ Safely stores, isolates, inspects, and restores detected threat files.
 import hashlib
 import json
 import os
+import re
 import shutil
+import tempfile
 import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from pyegclamui.core.config import AppPaths
+from pyegclamui.core.logger import get_logger
+
+logger = get_logger("quarantine")
+
+_SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
 
 
 class QuarantineItem:
@@ -78,19 +85,45 @@ class QuarantineManager:
             except OSError:
                 pass
 
+    def _resolve_within_vault(self, filename: str) -> Optional[Path]:
+        """Ensures a vault filename resolves strictly inside quarantine_dir."""
+        if not filename or "/" in filename or "\\" in filename or "\x00" in filename:
+            return None
+        try:
+            vault_root = self.quarantine_dir.resolve()
+            candidate = (vault_root / filename).resolve()
+            if vault_root in candidate.parents:
+                return candidate
+        except OSError:
+            return None
+        return None
+
+    def _safe_filename(self, name: str) -> str:
+        """Sanitizes original filename for safe storage inside the vault."""
+        cleaned = _SAFE_NAME_RE.sub("_", name).strip("._")
+        if not cleaned:
+            cleaned = "item"
+        return cleaned[:120]
+
     def quarantine_file(self, file_path: str, threat_name: str = "Threat.Detected") -> Optional[QuarantineItem]:
         """
         Moves an infected file into quarantine vault with unique ID and SHA-256 hash.
-        Returns None if file does not exist, is a directory, or cannot be accessed.
+        Refuses symlinks, directories, or missing files.
         """
         try:
-            src = Path(file_path).resolve()
+            raw_src = Path(file_path)
+            if raw_src.is_symlink():
+                logger.warning("Refusing to follow symlink during quarantine: %s", file_path)
+                return None
+
+            src = raw_src.resolve()
             if not src.exists() or not src.is_file():
                 return None
 
             item_id = uuid.uuid4().hex[:12]
-            safe_name = f"{item_id}_{src.name}.quarantine"
-            metadata_name = f"{item_id}_{src.name}.json"
+            sanitized = self._safe_filename(src.name)
+            safe_name = f"{item_id}_{sanitized}.quarantine"
+            metadata_name = f"{item_id}_{sanitized}.json"
 
             dest_file = self.quarantine_dir / safe_name
             dest_meta = self.quarantine_dir / metadata_name
@@ -106,10 +139,15 @@ class QuarantineManager:
                     file_hash = sha256_hash.hexdigest()
             file_size = src.stat().st_size
 
-            # 2. Move file safely into quarantine directory
+            # 2. Move file safely into quarantine directory and restrict permissions
             shutil.move(str(src), str(dest_file))
+            if os.name != "nt":
+                try:
+                    os.chmod(dest_file, 0o600)
+                except OSError:
+                    pass
 
-            # 3. Create metadata item
+            # 3. Create and atomically write metadata item
             item = QuarantineItem(
                 item_id=item_id,
                 original_path=str(src),
@@ -121,12 +159,28 @@ class QuarantineManager:
                 status="quarantined"
             )
 
-            with open(dest_meta, "w", encoding="utf-8") as f:
-                json.dump(item.to_dict(), f, indent=2)
+            fd, tmp_name = tempfile.mkstemp(
+                prefix=".meta_", suffix=".tmp", dir=str(self.quarantine_dir)
+            )
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    json.dump(item.to_dict(), f, indent=2)
+                if os.name != "nt":
+                    try:
+                        os.chmod(tmp_name, 0o600)
+                    except OSError:
+                        pass
+                os.replace(tmp_name, dest_meta)
+            except Exception:
+                try:
+                    os.unlink(tmp_name)
+                except OSError:
+                    pass
+                raise
 
             return item
         except Exception as e:
-            print(f"[Quarantine] Failed to quarantine {file_path}: {e}")
+            logger.error("Failed to quarantine %s: %s", file_path, e)
             return None
 
     def list_items(self) -> List[QuarantineItem]:
@@ -137,8 +191,8 @@ class QuarantineManager:
                 with open(meta_path, "r", encoding="utf-8") as f:
                     data = json.load(f)
                     item = QuarantineItem.from_dict(data)
-                    # Check if actual quarantined file still exists
-                    if (self.quarantine_dir / item.quarantined_filename).exists():
+                    vault_file = self._resolve_within_vault(item.quarantined_filename)
+                    if vault_file and vault_file.exists():
                         items.append(item)
             except Exception:
                 continue
@@ -173,7 +227,9 @@ class QuarantineManager:
 
         meta_path, item = found
         try:
-            src_quarantine = self.quarantine_dir / item.quarantined_filename
+            src_quarantine = self._resolve_within_vault(item.quarantined_filename)
+            if not src_quarantine:
+                return False, "Invalid quarantined filename (outside vault)."
             dest_original = Path(item.original_path)
 
             if not src_quarantine.exists():
@@ -210,7 +266,9 @@ class QuarantineManager:
 
         meta_path, item = found
         try:
-            src_quarantine = self.quarantine_dir / item.quarantined_filename
+            src_quarantine = self._resolve_within_vault(item.quarantined_filename)
+            if not src_quarantine:
+                return False, "Invalid quarantined filename (outside vault)."
             if src_quarantine.exists():
                 src_quarantine.unlink()
             meta_path.unlink(missing_ok=True)

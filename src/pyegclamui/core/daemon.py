@@ -4,13 +4,18 @@ Provides Unix domain socket and TCP socket communication with clamd across Linux
 """
 
 import io
+import re
 import socket
 import struct
 import sys
+import time
 from pathlib import Path
 from typing import Any, BinaryIO, Dict, List, Optional, Tuple, Union
 
 from pyegclamui.core.config import Config
+
+_RE_CLAMD_FOUND_OR_ERROR = re.compile(r"^(.*?):\s+(.+?)\s+(FOUND|ERROR)$")
+_RE_CLAMD_OK = re.compile(r"^(.*):\s+OK$")
 
 
 class ClamDaemonClient:
@@ -76,10 +81,14 @@ class ClamDaemonClient:
             port = 3310
         return None, (host, port)
 
-    def _create_socket(self, timeout: Optional[float] = None) -> socket.socket:
+    def _create_socket(
+        self,
+        timeout: Optional[float] = None,
+        resolved: Optional[Tuple[Optional[str], Optional[Tuple[str, int]]]] = None,
+    ) -> socket.socket:
         """Establishes and returns an open socket connection to clamd."""
         eff_timeout = timeout if timeout is not None else self.timeout
-        unix_path, tcp_target = self._resolve_socket_target()
+        unix_path, tcp_target = resolved if resolved is not None else self._resolve_socket_target()
 
         if unix_path and hasattr(socket, "AF_UNIX"):
             s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -93,12 +102,13 @@ class ClamDaemonClient:
         else:
             raise ConnectionRefusedError("No viable clamd Unix socket or TCP target found.")
 
-    def check_connection(self, timeout: float = 0.5) -> Tuple[bool, str]:
+    def check_connection_with_latency(self, timeout: float = 0.5) -> Tuple[bool, str, Optional[float]]:
         """
-        Verifies whether clamd is reachable and responding to PING.
-        Returns: (is_online, connection_description)
+        Verifies whether clamd is reachable via a single PING and measures latency (ms).
+        Returns: (is_online, connection_description, latency_ms)
         """
-        unix_path, tcp_target = self._resolve_socket_target()
+        resolved = self._resolve_socket_target()
+        unix_path, tcp_target = resolved
         target_name = (
             f"Unix Socket ({unix_path})"
             if unix_path
@@ -108,15 +118,25 @@ class ClamDaemonClient:
         )
 
         try:
-            with self._create_socket(timeout=timeout) as s:
+            start = time.perf_counter()
+            with self._create_socket(timeout=timeout, resolved=resolved) as s:
                 s.sendall(b"PING\n")
                 resp = s.recv(32).strip()
                 if b"PONG" in resp:
-                    return True, target_name
+                    elapsed_ms = max(0.1, round((time.perf_counter() - start) * 1000.0, 2))
+                    return True, target_name, elapsed_ms
         except (OSError, ConnectionError, socket.timeout):
             pass
 
-        return False, "Offline"
+        return False, "Offline", None
+
+    def check_connection(self, timeout: float = 0.5) -> Tuple[bool, str]:
+        """
+        Verifies whether clamd is reachable and responding to PING.
+        Returns: (is_online, connection_description)
+        """
+        is_online, target_name, _ = self.check_connection_with_latency(timeout=timeout)
+        return is_online, target_name
 
     def ping(self) -> bool:
         """Sends PING to clamd; returns True if PONG is received."""
@@ -179,69 +199,96 @@ class ClamDaemonClient:
         Formats:
           '/path/to/file: OK'
           '/path/to/file: Eicar-Test-Signature FOUND'
-          '/path/to/file: Can't open file ERROR'
+          '/path/to/file: Can't open file: Permission denied ERROR'
         """
         line = line.strip(" \t\r\n\x00")
         if not line:
             return {"status": "EMPTY", "path": "", "threat": "", "error": ""}
 
+        m_ok = _RE_CLAMD_OK.match(line)
+        if m_ok:
+            return {"status": "OK", "path": m_ok.group(1).strip(), "threat": "", "error": ""}
+
+        m_fe = _RE_CLAMD_FOUND_OR_ERROR.match(line)
+        if m_fe:
+            file_path = m_fe.group(1).strip()
+            detail = m_fe.group(2).strip()
+            kind = m_fe.group(3)
+            if kind == "FOUND":
+                return {"status": "FOUND", "path": file_path, "threat": detail, "error": ""}
+            return {"status": "ERROR", "path": file_path, "threat": "", "error": detail}
+
         parts = line.rsplit(":", 1)
         if len(parts) < 2:
             return {"status": "RAW", "path": "", "raw": line}
 
-        file_path = parts[0].strip()
-        result_part = parts[1].strip(" \t\r\n\x00")
+        return {"status": "UNKNOWN", "path": parts[0].strip(), "raw": parts[1].strip(" \t\r\n\x00")}
 
-        if result_part == "OK":
-            return {"status": "OK", "path": file_path, "threat": "", "error": ""}
-        elif result_part.endswith("FOUND"):
-            threat = result_part[:-5].strip()
-            return {"status": "FOUND", "path": file_path, "threat": threat, "error": ""}
-        elif result_part.endswith("ERROR"):
-            err_msg = result_part[:-5].strip()
-            return {"status": "ERROR", "path": file_path, "threat": "", "error": err_msg}
-
-        return {"status": "UNKNOWN", "path": file_path, "raw": result_part}
-
-    def _run_scan_command(self, cmd_verb: str, target_path: Union[str, Path]) -> List[Dict[str, Any]]:
-        """Executes a path-based clamd scan command and parses streaming newline responses."""
+    def _run_scan_command(
+        self,
+        cmd_verb: str,
+        target_path: Union[str, Path],
+        cancel_event: Optional[Any] = None,
+    ) -> List[Dict[str, Any]]:
+        """Executes a path-based clamd scan command with control-char injection protection."""
         path_str = str(Path(target_path).resolve())
-        cmd = f"{cmd_verb} {path_str}\n"
+        if any(ch in path_str for ch in ("\r", "\n", "\x00")):
+            return [{
+                "status": "ERROR",
+                "path": path_str.replace("\r", "").replace("\n", "").replace("\x00", ""),
+                "error": "Rejected path containing control characters.",
+            }]
+        # Use null-terminated framing ('z<VERB> <path>\0') to prevent protocol injection
+        cmd = f"z{cmd_verb} {path_str}\0"
 
         results: List[Dict[str, Any]] = []
         try:
             with self._create_socket() as s:
                 s.settimeout(max(self.timeout, 60.0))
                 s.sendall(cmd.encode("utf-8"))
-                chunks: List[str] = []
+                buffer = ""
                 while True:
+                    if cancel_event is not None and cancel_event.is_set():
+                        break
                     data = s.recv(16384)
                     if not data:
                         break
-                    chunks.append(data.decode("utf-8", errors="replace"))
-                full_output = "".join(chunks)
-                for line in full_output.splitlines():
-                    if line.strip(" \t\r\n\x00"):
-                        results.append(self.parse_response_line(line))
+                    buffer += data.decode("utf-8", errors="replace")
+                    parts = re.split(r"[\r\n\x00]+", buffer)
+                    buffer = parts[-1]
+                    for line in parts[:-1]:
+                        if line.strip(" \t\r\n\x00"):
+                            results.append(self.parse_response_line(line))
+                if buffer.strip(" \t\r\n\x00"):
+                    results.append(self.parse_response_line(buffer))
         except (OSError, ConnectionError, socket.timeout) as e:
             results.append({"status": "ERROR", "path": path_str, "error": str(e)})
 
         return results
 
-    def scan_path(self, target_path: Union[str, Path], contscan: bool = True) -> List[Dict[str, Any]]:
+    def scan_path(
+        self,
+        target_path: Union[str, Path],
+        contscan: bool = True,
+        cancel_event: Optional[Any] = None,
+    ) -> List[Dict[str, Any]]:
         """
         Instructs clamd to scan a file or directory path on the local filesystem.
         Uses CONTSCAN (scans whole directory without stopping on first infected file)
         or SCAN (stops on first infected file).
         """
         cmd_verb = "CONTSCAN" if contscan else "SCAN"
-        return self._run_scan_command(cmd_verb, target_path)
+        return self._run_scan_command(cmd_verb, target_path, cancel_event=cancel_event)
 
-    def multiscan(self, target_path: Union[str, Path]) -> List[Dict[str, Any]]:
+    def multiscan(
+        self,
+        target_path: Union[str, Path],
+        cancel_event: Optional[Any] = None,
+    ) -> List[Dict[str, Any]]:
         """
         Uses MULTISCAN to scan directory trees concurrently with all available clamd threads.
         """
-        return self._run_scan_command("MULTISCAN", target_path)
+        return self._run_scan_command("MULTISCAN", target_path, cancel_event=cancel_event)
 
     def scan_stream(
         self, data_source: Union[bytes, BinaryIO], chunk_size: int = 4096
@@ -259,6 +306,7 @@ class ClamDaemonClient:
 
         try:
             with self._create_socket() as s:
+                s.settimeout(max(self.timeout, 30.0))
                 s.sendall(b"zINSTREAM\0")
 
                 while True:
@@ -273,9 +321,17 @@ class ClamDaemonClient:
                 # Send 4 zero bytes to indicate end of stream
                 s.sendall(struct.pack(">I", 0))
 
-                # Read response
-                resp = s.recv(512).decode("utf-8", errors="replace").strip()
-                # Typical response: "stream: OK" or "stream: Eicar-Signature FOUND"
+                # Read full response up to terminator or EOF
+                chunks: List[str] = []
+                while True:
+                    data = s.recv(512)
+                    if not data:
+                        break
+                    decoded = data.decode("utf-8", errors="replace")
+                    chunks.append(decoded)
+                    if "\x00" in decoded or "\n" in decoded:
+                        break
+                resp = "".join(chunks).strip(" \t\r\n\x00")
                 return self.parse_response_line(resp)
         except (OSError, ConnectionError, socket.timeout) as e:
             return {"status": "ERROR", "path": "stream", "error": str(e)}

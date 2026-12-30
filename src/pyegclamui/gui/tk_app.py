@@ -308,8 +308,10 @@ class TkinterApp:
         is_recent, status_msg = self.updater.is_database_recent()
         lbl_status = ttk.Label(top_frame, text="Database Status:")
         lbl_status.grid(row=1, column=0, sticky=tk.W, padx=6, pady=4)
-        val_status = ttk.Label(top_frame, text=status_msg, foreground="#16a34a" if is_recent else "#d97706")
-        val_status.grid(row=1, column=1, sticky=tk.W, padx=6, pady=4)
+        self.val_db_status = ttk.Label(
+            top_frame, text=status_msg, foreground="#16a34a" if is_recent else "#d97706"
+        )
+        self.val_db_status.grid(row=1, column=1, sticky=tk.W, padx=6, pady=4)
 
         self.btn_update_sig = ttk.Button(top_frame, text="🔄 Update Virus Signatures Now", command=self._start_signature_update)
         self.btn_update_sig.grid(row=2, column=0, columnspan=2, sticky=tk.W, padx=6, pady=8)
@@ -536,8 +538,8 @@ class TkinterApp:
                 self.event_queue.put(("maint_log", line))
 
             success, msg = self.updater.run_update(on_line=_log_cb)
-            status_text = "Virus definitions up to date!" if success else f"Update result: {msg}"
-            self.event_queue.put(("update_done", status_text))
+            status_text = "Virus definitions up to date!" if success else f"Update failed: {msg}"
+            self.event_queue.put(("update_done", status_text, success))
 
         threading.Thread(target=_update_worker, daemon=True).start()
 
@@ -638,12 +640,21 @@ class TkinterApp:
                     self._log_maint(msg[1])
 
                 elif ev_type == "update_done":
+                    update_ok = bool(msg[2]) if len(msg) > 2 else True
                     self.is_updating = False
                     self.btn_update_sig.config(state=tk.NORMAL)
                     if hasattr(self, "detector") and self.detector:
                         self.detector.invalidate_cache()
                     self._log_maint(msg[1])
-                    self._show_info("Signatures Updated", msg[1])
+                    if hasattr(self, "val_db_status"):
+                        is_recent, db_msg = self.updater.is_database_recent()
+                        self.val_db_status.config(
+                            text=db_msg, foreground="#16a34a" if is_recent else "#d97706"
+                        )
+                    if update_ok:
+                        self._show_info("Signatures Updated", msg[1])
+                    else:
+                        self._show_error("Signature Update Failed", msg[1])
 
         except queue.Empty:
             pass
@@ -676,6 +687,9 @@ class TkinterApp:
                 return
             self.scanner.stop()
             self.is_scanning = False
+        if self.is_updating:
+            self.updater.cancel()
+            self.is_updating = False
         self.root.destroy()
 
 

@@ -255,13 +255,18 @@ class ScanDialog(QDialog):
         self.current_file_label.setText("Stopping scanner...")
         self.scanner.stop()
 
-    def closeEvent(self, event):
+    def _stop_worker_safely(self):
         if self.scanner.is_running:
             self.scanner.stop()
         if hasattr(self, "worker") and self.worker and self.worker.isRunning():
             self.worker.quit()
-            if not self.worker.wait(500):
-                self.worker.terminate()
-                self.worker.wait(500)
+            self.worker.wait(2500)
+
+    def reject(self):
+        self._stop_worker_safely()
+        super().reject()
+
+    def closeEvent(self, event):
+        self._stop_worker_safely()
         super().closeEvent(event)
 

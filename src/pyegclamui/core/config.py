@@ -39,7 +39,7 @@ class AppPaths:
         else:
             base = os.getenv("XDG_CONFIG_HOME", str(Path.home() / ".config"))
             path = Path(base) / "pyegclamui"
-        return AppPaths._safe_mkdir(path)
+        return AppPaths._safe_mkdir(path, restrict_perms=True)
 
     @staticmethod
     def get_data_dir() -> Path:
@@ -52,7 +52,7 @@ class AppPaths:
         else:
             base = os.getenv("XDG_DATA_HOME", str(Path.home() / ".local" / "share"))
             path = Path(base) / "pyegclamui"
-        return AppPaths._safe_mkdir(path)
+        return AppPaths._safe_mkdir(path, restrict_perms=True)
 
     @staticmethod
     def get_database_dir() -> Path:
@@ -81,7 +81,7 @@ class AppPaths:
         else:
             base = os.getenv("XDG_STATE_HOME", str(Path.home() / ".local" / "state"))
             path = Path(base) / "pyegclamui" / "logs"
-        return AppPaths._safe_mkdir(path)
+        return AppPaths._safe_mkdir(path, restrict_perms=True)
 
     @staticmethod
     def get_package_root() -> Path:

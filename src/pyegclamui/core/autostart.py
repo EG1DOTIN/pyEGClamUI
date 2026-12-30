@@ -4,6 +4,7 @@ Enables or disables launching pyEGClamUI minimized to tray on system login.
 """
 
 import os
+import plistlib
 import sys
 from pathlib import Path
 
@@ -154,30 +155,18 @@ class AutoStartManager:
             plist_file = cls._get_macos_plist_file()
             if enable:
                 plist_file.parent.mkdir(parents=True, exist_ok=True)
-                python_exec = sys.executable
-                content = (
-                    '<?xml version="1.0" encoding="UTF-8"?>\n'
-                    '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
-                    '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
-                    '<plist version="1.0">\n'
-                    '<dict>\n'
-                    '    <key>Label</key>\n'
-                    '    <string>in.eg1.pyegclamui</string>\n'
-                    '    <key>ProgramArguments</key>\n'
-                    '    <array>\n'
-                    f'        <string>{python_exec}</string>\n'
-                    '        <string>-m</string>\n'
-                    '        <string>pyegclamui.gui.app</string>\n'
-                    '        <string>--minimized</string>\n'
-                    '    </array>\n'
-                    '    <key>RunAtLoad</key>\n'
-                    '    <true/>\n'
-                    '    <key>KeepAlive</key>\n'
-                    '    <false/>\n'
-                    '</dict>\n'
-                    '</plist>\n'
-                )
-                plist_file.write_text(content, encoding="utf-8")
+                plist_data = {
+                    "Label": "in.eg1.pyegclamui",
+                    "ProgramArguments": [
+                        str(sys.executable),
+                        "-m",
+                        "pyegclamui.gui.app",
+                        "--minimized",
+                    ],
+                    "RunAtLoad": True,
+                    "KeepAlive": False,
+                }
+                plist_file.write_bytes(plistlib.dumps(plist_data, sort_keys=False))
             else:
                 if plist_file.exists():
                     plist_file.unlink()

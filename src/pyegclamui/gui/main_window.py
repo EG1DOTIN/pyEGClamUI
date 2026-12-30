@@ -902,7 +902,9 @@ class MainWindow(QMainWindow):
             QMessageBox.Yes | QMessageBox.No
         )
         if confirm == QMessageBox.Yes:
-            self.quarantine_mgr.delete_item(item_id)
+            success, msg = self.quarantine_mgr.delete_item(item_id)
+            if not success:
+                QMessageBox.warning(self, "Delete Failed", msg)
             self.refresh_quarantine_table()
 
     def on_empty_vault_clicked(self):
@@ -1615,18 +1617,34 @@ class MainWindow(QMainWindow):
         self.config.set("scan_settings", "custom_freshclam_path", self.txt_freshclam_path.text().strip())
 
         socket_txt = self.txt_clamd_socket.text().strip()
-        if ":" in socket_txt:
-            host_part, port_part = socket_txt.rsplit(":", 1)
-            self.config.set("scan_settings", "clamd_tcp_host", host_part.strip("[] "))
+        is_windows_path = (
+            len(socket_txt) >= 3
+            and socket_txt[0].isalpha()
+            and socket_txt[1] == ":"
+            and socket_txt[2] in ("\\", "/")
+        )
+        if not socket_txt:
             self.config.set("scan_settings", "clamd_unix_socket", "")
-            try:
-                self.config.set("scan_settings", "clamd_tcp_port", int(port_part.strip()))
-            except ValueError:
-                pass
-        elif socket_txt:
+        elif is_windows_path or socket_txt.startswith(("/", "\\\\")):
             self.config.set("scan_settings", "clamd_unix_socket", socket_txt)
+        elif ":" in socket_txt:
+            host_part, port_part = socket_txt.rsplit(":", 1)
+            try:
+                port_num = int(port_part.strip())
+                if not (1 <= port_num <= 65535):
+                    raise ValueError("port out of range")
+                self.config.set("scan_settings", "clamd_tcp_host", host_part.strip("[] "))
+                self.config.set("scan_settings", "clamd_tcp_port", port_num)
+                self.config.set("scan_settings", "clamd_unix_socket", "")
+            except ValueError:
+                QMessageBox.warning(
+                    self,
+                    "Invalid Socket / Port",
+                    f"'{socket_txt}' is not a valid host:port (1-65535) or socket path. "
+                    "Previous clamd connection setting was kept.",
+                )
         else:
-            self.config.set("scan_settings", "clamd_unix_socket", "")
+            self.config.set("scan_settings", "clamd_unix_socket", socket_txt)
 
         # Monitored Folders (Max 2)
         slot1 = self.txt_watch_slot1.text().strip()
@@ -1641,8 +1659,10 @@ class MainWindow(QMainWindow):
         self.config.set("user_profile", "user_id", user_val)
         if "@" in user_val:
             self.config.set("user_profile", "email", user_val)
+            self.config.set("user_profile", "display_name", "")
             self.config.set("user_profile", "is_anonymous", False)
         else:
+            self.config.set("user_profile", "email", "")
             self.config.set("user_profile", "display_name", user_val)
             self.config.set("user_profile", "is_anonymous", user_val.startswith("Guest"))
 
@@ -1893,4 +1913,9 @@ class MainWindow(QMainWindow):
             self._stop_background_workers()
             if self.guard:
                 self.guard.stop()
+            if self.tray:
+                self.tray.hide()
             super().closeEvent(event)
+            app = QApplication.instance()
+            if app:
+                app.quit()

@@ -30,24 +30,32 @@ class ClamDaemonServiceManager:
 
     def get_status(self) -> Dict[str, Any]:
         """
-        Queries daemon connectivity, socket type, and response latency.
+        Queries daemon connectivity, socket type, and response latency in a single PING.
         """
-        online, conn_str = self.client.check_connection()
-        latency_ms = None
+        try:
+            res = self.client.check_connection_with_latency() if isinstance(self.client, ClamDaemonClient) else None
+        except TypeError:
+            res = None
 
-        if online:
-            latency_ms = self.measure_latency_ms()
+        if isinstance(res, tuple) and len(res) == 3:
+            online, conn_str, latency_ms = res
+        else:
+            online, conn_str = self.client.check_connection()
+            latency_ms = self.measure_latency_ms() if online else None
+
+        latency_label = f"{latency_ms:.1f} ms" if latency_ms is not None else "N/A"
+        lat_desc = f" with {latency_ms:.1f}ms latency" if latency_ms is not None else ""
 
         return {
             "online": online,
             "connection": conn_str,
             "latency_ms": latency_ms,
-            "latency_label": f"{latency_ms:.1f} ms" if latency_ms is not None else "N/A",
+            "latency_label": latency_label,
             "mode": "resident" if online else "fallback",
             "mode_title": "Resident Daemon Active" if online else "Daemon Service Inactive",
             "mode_badge": "🟢 Active (<20ms)" if online else "🟡 Inactive (~800ms)",
             "description": (
-                f"ClamD resident memory daemon is serving scans on {conn_str} with {latency_ms:.1f}ms latency."
+                f"ClamD resident memory daemon is serving scans on {conn_str}{lat_desc}."
                 if online
                 else "Resident daemon is offline. File scans use standalone engine fallback (~800ms per file)."
             ),
@@ -134,6 +142,18 @@ class ClamDaemonServiceManager:
         log("[!] Timed out waiting for ClamD socket response.")
         return False, f"Service started, but ClamD socket ({target_label}) did not respond in time."
 
+    @staticmethod
+    def _escape_ps_single_quoted(value: str) -> str:
+        """Safely escapes a string for use inside PowerShell single quotes."""
+        cleaned = value.replace("\r", "").replace("\n", "").replace("\x00", "")
+        return cleaned.replace("'", "''")
+
+    @staticmethod
+    def _escape_ps_double_quoted(value: str) -> str:
+        """Safely escapes a path string for use inside Win32 double-quoted arguments."""
+        cleaned = value.replace("\r", "").replace("\n", "").replace("\x00", "")
+        return cleaned.replace('"', '\\"')
+
     def _run_elevated_win32(
         self, script_path: Path, clam_dir: str, db_dir: str, log: Callable[[str], None]
     ) -> Tuple[bool, str]:
@@ -169,11 +189,14 @@ class ClamDaemonServiceManager:
                 ("hProcess", wintypes.HANDLE),
             ]
 
-        params = f'-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "{script_path}"'
+        params = (
+            f'-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden '
+            f'-File "{self._escape_ps_double_quoted(str(script_path))}"'
+        )
         if clam_dir:
-            params += f' -ClamDir "{clam_dir}"'
+            params += f' -ClamDir "{self._escape_ps_double_quoted(clam_dir)}"'
         if db_dir:
-            params += f' -DatabaseDir "{db_dir}"'
+            params += f' -DatabaseDir "{self._escape_ps_double_quoted(db_dir)}"'
 
         sei = SHELLEXECUTEINFOW()
         sei.cbSize = ctypes.sizeof(sei)
@@ -196,7 +219,13 @@ class ClamDaemonServiceManager:
         hProcess = sei.hProcess
         if hProcess:
             log("[*] Elevated PowerShell configuration running in background...")
-            ctypes.windll.kernel32.WaitForSingleObject(hProcess, 60000)
+            WAIT_TIMEOUT = 0x00000102
+            wait_res = ctypes.windll.kernel32.WaitForSingleObject(hProcess, 60000)
+            if wait_res == WAIT_TIMEOUT:
+                ctypes.windll.kernel32.CloseHandle(hProcess)
+                log("[!] Elevated PowerShell setup timed out after 60s.")
+                return False, "Service configuration timed out after 60 seconds."
+
             exit_code = wintypes.DWORD()
             ctypes.windll.kernel32.GetExitCodeProcess(hProcess, ctypes.byref(exit_code))
             ctypes.windll.kernel32.CloseHandle(hProcess)
@@ -247,18 +276,22 @@ class ClamDaemonServiceManager:
             or hasattr(subprocess.run, "mock_calls")
             or not hasattr(ctypes, "windll")
         ):
-            ps_args = f"-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{script_path}\""
+            ps_args = (
+                f'-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden '
+                f'-File "{self._escape_ps_double_quoted(str(script_path))}"'
+            )
             if clam_dir:
-                ps_args += f" -ClamDir \"{clam_dir}\""
+                ps_args += f' -ClamDir "{self._escape_ps_double_quoted(clam_dir)}"'
             if db_dir:
-                ps_args += f" -DatabaseDir \"{db_dir}\""
+                ps_args += f' -DatabaseDir "{self._escape_ps_double_quoted(db_dir)}"'
+            escaped_ps_args = self._escape_ps_single_quoted(ps_args)
             cmd = [
                 "powershell.exe",
                 "-NoProfile",
                 "-ExecutionPolicy",
                 "Bypass",
                 "-Command",
-                f"Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -Wait -ArgumentList '{ps_args}'",
+                f"Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -Wait -ArgumentList '{escaped_ps_args}'",
             ]
             res = run_hidden_process(cmd, capture_output=True)
             if res.returncode != 0:
@@ -283,6 +316,9 @@ class ClamDaemonServiceManager:
                 if res.returncode == 0:
                     log(f"[+] Started {svc} successfully.")
                     return True, f"Started {svc}."
+                if res.returncode == 126:
+                    log("[!] Authentication dialog was cancelled by user.")
+                    return False, "Elevation prompt was cancelled by user."
             except Exception as e:
                 log(f"[!] Notice trying {svc}: {e}")
 

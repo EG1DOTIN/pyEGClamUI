@@ -57,7 +57,7 @@ class ClamUpdater:
         except Exception:
             pass
 
-        return True, f"Database active (Version {info.get('db_version')})"
+        return False, f"Unable to parse database date: {date_str}"
 
     def run_update(
         self,
@@ -266,6 +266,8 @@ class GlobalUpdatePipeline:
         self._cancelled = False
         code_updated = False
         stage_results = []
+        stage_failed = False
+        stage_warnings = False
 
         def log(msg: str):
             if on_log:
@@ -309,9 +311,11 @@ class GlobalUpdatePipeline:
                         stage_results.append("App Code: Updated")
                 else:
                     log(f"[!] Git pull returned non-zero code ({rc}). Continuing...")
+                    stage_warnings = True
                     stage_results.append("App Code: Notice/Warning")
             except Exception as e:
                 log(f"[!] Notice during git pull: {e}")
+                stage_warnings = True
                 stage_results.append("App Code: Skipped")
         else:
             log("[*] Standalone deployment (git repository not attached). Skipping git sync.")
@@ -334,12 +338,25 @@ class GlobalUpdatePipeline:
         log("=" * 60)
 
         py_bin = sys.executable
+        in_venv = (
+            getattr(sys, "prefix", "") != getattr(sys, "base_prefix", "")
+            or hasattr(sys, "real_prefix")
+        )
+        is_frozen = bool(getattr(sys, "frozen", False))
         log(f"[*] Using current environment Python: {py_bin}")
         req_file = self.project_root / "requirements.txt"
         setup_file = self.project_root / "setup.py"
 
         pip_cmd = [py_bin, "-m", "pip", "install", "--disable-pip-version-check"]
-        if req_file.is_file():
+        if is_frozen:
+            log("[*] Standalone frozen executable detected. Skipping pip dependency sync.")
+            stage_results.append("Dependencies: Bundled (Frozen)")
+            pip_cmd = []
+        elif not in_venv:
+            log("[!] Not running inside a virtual environment (.venv); skipping automatic pip install to protect system Python.")
+            stage_results.append("Dependencies: Skipped (non-venv)")
+            pip_cmd = []
+        elif req_file.is_file():
             pip_cmd.extend(["-r", str(req_file)])
         elif setup_file.is_file():
             pip_cmd.extend(["-e", str(self.project_root)])
@@ -360,11 +377,13 @@ class GlobalUpdatePipeline:
                     stage_results.append("Dependencies: Synced")
                 else:
                     log(f"[!] Pip returned code {rc}.")
-                    stage_results.append("Dependencies: Checked")
+                    stage_warnings = True
+                    stage_results.append(f"Dependencies: Failed (code {rc})")
             except Exception as e:
                 log(f"[!] Pip execution notice: {e}")
+                stage_warnings = True
                 stage_results.append("Dependencies: Skipped")
-        else:
+        elif not is_frozen and in_venv:
             log("[*] No requirements.txt found; dependencies verified.")
             stage_results.append("Dependencies: OK")
 
@@ -395,6 +414,7 @@ class GlobalUpdatePipeline:
             stage_results.append("Signatures: Updated")
         else:
             log(f"[!] FreshClam warning: {fc_msg}")
+            stage_failed = True
             stage_results.append("Signatures: Check Failed")
 
         # -------------------------------------------------------------
@@ -455,17 +475,24 @@ class GlobalUpdatePipeline:
         if on_progress:
             on_progress(100)
 
+        overall_success = not stage_failed and not self._cancelled
+        header = (
+            "[+] GLOBAL UPDATE PIPELINE COMPLETED SUCCESSFULLY!"
+            if overall_success and not stage_warnings
+            else "[!] GLOBAL UPDATE PIPELINE COMPLETED WITH WARNINGS/ERRORS"
+        )
         log("")
         log("=" * 60)
-        log("[+] GLOBAL UPDATE PIPELINE COMPLETED SUCCESSFULLY!")
+        log(header)
         log(f"[*] Summary: {' | '.join(stage_results)}")
         if code_updated:
             log("[!] Application code was updated. pyEGClamUI restart recommended.")
         log("=" * 60)
 
-        summary_msg = "Global maintenance finished successfully.\n" + "\n".join(f" * {res}" for res in stage_results)
+        prefix = "Global maintenance finished successfully.\n" if overall_success else "Global maintenance finished with errors.\n"
+        summary_msg = prefix + "\n".join(f" * {res}" for res in stage_results)
         if on_finished:
-            on_finished(True, summary_msg, code_updated)
+            on_finished(overall_success, summary_msg, code_updated)
 
-        return True, summary_msg, code_updated
+        return overall_success, summary_msg, code_updated
 

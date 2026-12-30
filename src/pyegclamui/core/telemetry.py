@@ -6,6 +6,7 @@ Communicates with Firebase Firestore REST API using Python's standard library.
 import json
 import os
 import random
+import re
 import socket
 import sys
 import threading
@@ -23,6 +24,10 @@ from pyegclamui.core.detector import ClamEngineDetector
 from pyegclamui.core.logger import get_logger
 
 logger = get_logger("telemetry")
+
+_FIREBASE_PROJECT_ID_RE = re.compile(r"^[a-z][a-z0-9-]{4,28}[a-z0-9]$")
+_EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
+_IPV4_RE = re.compile(r"\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b")
 
 
 def generate_guest_id() -> str:
@@ -49,43 +54,52 @@ def get_local_ip() -> str:
 def sanitize_log_text(raw_text: str) -> str:
     """
     Sanitizes log traces by masking personal user directories, usernames,
-    and hostnames to protect privacy when submitting reports or copying to clipboard.
+    hostnames, emails, and IPv4 addresses while avoiding mangling generic words.
     """
     if not raw_text:
         return ""
 
     sanitized = raw_text
 
-    # Replace user home path with ~
+    # Case-insensitive replacement for home and Windows user directories
     home_str = str(Path.home())
-    if home_str in sanitized:
-        sanitized = sanitized.replace(home_str, "~")
-    # Also handle forward-slash version of home
-    home_fwd = home_str.replace("\\", "/")
-    if home_fwd in sanitized:
-        sanitized = sanitized.replace(home_fwd, "~")
+    for path_val, token in [
+        (home_str, "~"),
+        (home_str.replace("\\", "/"), "~"),
+        (os.getenv("USERPROFILE", ""), "~"),
+        (os.getenv("LOCALAPPDATA", ""), "<LOCALAPPDATA>"),
+        (os.getenv("APPDATA", ""), "<APPDATA>"),
+    ]:
+        if path_val:
+            sanitized = re.sub(re.escape(path_val), token, sanitized, flags=re.IGNORECASE)
 
-    # Mask Windows AppData paths
-    local_app_data = os.getenv("LOCALAPPDATA", "")
-    if local_app_data and local_app_data in sanitized:
-        sanitized = sanitized.replace(local_app_data, "<LOCALAPPDATA>")
-
-    app_data = os.getenv("APPDATA", "")
-    if app_data and app_data in sanitized:
-        sanitized = sanitized.replace(app_data, "<APPDATA>")
-
-    # Mask username if still present
+    # Mask username only within path boundaries or when reasonably specific (>= 5 chars)
     user_name = os.getenv("USERNAME", "") or os.getenv("USER", "")
-    if user_name and len(user_name) >= 3 and user_name in sanitized:
-        sanitized = sanitized.replace(user_name, "<user>")
+    if user_name:
+        esc_user = re.escape(user_name)
+        sanitized = re.sub(
+            rf"([/\\](?:Users|home)[/\\]){esc_user}(?=[/\\:\s]|$)",
+            r"\1<user>",
+            sanitized,
+            flags=re.IGNORECASE,
+        )
+        if len(user_name) >= 5:
+            sanitized = re.sub(rf"\b{esc_user}\b", "<user>", sanitized)
 
-    # Mask hostname
+    # Mask hostname when non-trivial
     try:
         host = socket.gethostname()
-        if host and host in sanitized:
-            sanitized = sanitized.replace(host, "<hostname>")
-    except Exception:
+        if host and len(host) >= 4 and host.lower() != "localhost":
+            sanitized = re.sub(rf"\b{re.escape(host)}\b", "<hostname>", sanitized, flags=re.IGNORECASE)
+    except OSError:
         pass
+
+    # Mask email addresses and non-loopback IPv4 addresses
+    sanitized = _EMAIL_RE.sub("<email>", sanitized)
+    sanitized = _IPV4_RE.sub(
+        lambda m: m.group(0) if m.group(0).startswith("127.") else "<ip>",
+        sanitized,
+    )
 
     return sanitized
 
@@ -177,9 +191,13 @@ class TelemetryManager:
         self, collection: str, payload: Dict[str, Any], timeout: float = 4.0
     ) -> Tuple[bool, str]:
         """Internal helper to dispatch a document to any Firestore collection."""
-        project_id = self.config.get("telemetry", "firebase_project_id", default="eg1-pyegclamui")
+        project_id = str(
+            self.config.get("telemetry", "firebase_project_id", default="eg1-pyegclamui") or ""
+        ).strip()
         if not project_id or project_id == "disabled":
             return False, "Firebase project ID not configured."
+        if not _FIREBASE_PROJECT_ID_RE.match(project_id):
+            return False, "Invalid Firebase project ID format."
 
         firestore_doc = self._convert_to_firestore_fields(payload)
         data = json.dumps(firestore_doc).encode("utf-8")
