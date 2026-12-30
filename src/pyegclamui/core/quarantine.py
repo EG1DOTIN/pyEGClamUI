@@ -176,6 +176,12 @@ class QuarantineManager:
                     os.unlink(tmp_name)
                 except OSError:
                     pass
+                # Best-effort rollback so infected file isn't orphaned without metadata
+                if dest_file.exists() and not src.exists():
+                    try:
+                        shutil.move(str(dest_file), str(src))
+                    except OSError:
+                        pass
                 raise
 
             return item

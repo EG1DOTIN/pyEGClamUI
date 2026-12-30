@@ -1614,15 +1614,19 @@ class MainWindow(QMainWindow):
         self.refresh_status()
 
     def on_save_settings_clicked(self):
+        invalid_socket_msg: Optional[str] = None
+        selected_theme = (
+            self.cmb_theme.currentData() if hasattr(self, "cmb_theme") else "dark"
+        ) or "dark"
+        slot1 = self.txt_watch_slot1.text().strip()
+        slot2 = self.txt_watch_slot2.text().strip()
+
         with self.config.batch():
             self.config.set("preferences", "real_time_protection", self.chk_realtime.isChecked())
             self.config.set("preferences", "auto_updates", self.chk_autoupdates.isChecked())
             self.config.set("preferences", "notifications", self.chk_notifications.isChecked())
             self.config.set("preferences", "close_to_tray", self.chk_close_to_tray.isChecked())
             self.config.set("preferences", "action_on_threat", self.radio_group.checkedId())
-            selected_theme = (
-                self.cmb_theme.currentData() if hasattr(self, "cmb_theme") else "dark"
-            ) or "dark"
             self.config.set("preferences", "theme", selected_theme)
             self.config.set("scan_settings", "max_file_size_mb", self.spin_max_size.value())
             self.config.set("scan_settings", "extract_archives", self.chk_archives.isChecked())
@@ -1664,18 +1668,14 @@ class MainWindow(QMainWindow):
                     self.config.set("scan_settings", "clamd_tcp_port", port_num)
                     self.config.set("scan_settings", "clamd_unix_socket", "")
                 except ValueError:
-                    QMessageBox.warning(
-                        self,
-                        "Invalid Socket / Port",
+                    invalid_socket_msg = (
                         f"'{socket_txt}' is not a valid host:port (1-65535) or socket path. "
-                        "Previous clamd connection setting was kept.",
+                        "Previous clamd connection setting was kept."
                     )
             else:
                 self.config.set("scan_settings", "clamd_unix_socket", socket_txt)
 
             # Monitored Folders (Max 2)
-            slot1 = self.txt_watch_slot1.text().strip()
-            slot2 = self.txt_watch_slot2.text().strip()
             watch_dirs = [d for d in [slot1, slot2] if d]
             self.config.set("scan_settings", "monitor_dirs", watch_dirs[:2])
 
@@ -1697,8 +1697,13 @@ class MainWindow(QMainWindow):
             self.config.set("telemetry", "share_scan_stats", self.chk_share_scan_stats.isChecked())
 
             if AutoStartManager.is_supported():
-                AutoStartManager.set_enabled(self.chk_autostart.isChecked())
                 self.config.set("preferences", "start_with_system", self.chk_autostart.isChecked())
+
+        if invalid_socket_msg:
+            QMessageBox.warning(self, "Invalid Socket / Port", invalid_socket_msg)
+
+        if AutoStartManager.is_supported():
+            AutoStartManager.set_enabled(self.chk_autostart.isChecked())
 
         if self.guard:
             self.guard.update_watch_directories(slot1, slot2)

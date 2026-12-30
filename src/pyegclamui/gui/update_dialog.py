@@ -346,11 +346,14 @@ class ClamGlobalUpdateDialog(QDialog):
     def on_progress_changed(self, percent: int, stage_hint: str):
         """Updates progress bar monotonically across the 4 stages."""
         if percent >= 0:
-            if self._current_stage == 3 and stage_hint and "downloading definitions" in stage_hint.lower():
+            hint_lower = stage_hint.lower() if stage_hint else ""
+            if self._current_stage == 3 and "downloading definitions" in hint_lower:
                 # Map Stage 3 freshclam 0..100% into global 55..85% slice
                 mapped = 55 + int((min(100, percent) / 100.0) * 30)
                 self.progress_bar.setValue(max(self.progress_bar.value(), mapped))
-            elif self._current_stage == 3 and stage_hint and "up to date" in stage_hint.lower():
+            elif self._current_stage == 3 and (
+                "up to date" in hint_lower or "signatures updated" in hint_lower
+            ):
                 self.progress_bar.setValue(max(self.progress_bar.value(), 85))
             else:
                 self.progress_bar.setValue(max(self.progress_bar.value(), min(100, percent)))
@@ -413,11 +416,13 @@ class ClamGlobalUpdateDialog(QDialog):
 
     def on_restart_clicked(self):
         """Restarts pyEGClamUI application cleanly regardless of launch mode."""
+        from pathlib import Path
+
         if getattr(sys, "frozen", False):
             QProcess.startDetached(sys.executable, sys.argv[1:])
         else:
             argv0 = sys.argv[0] if sys.argv else ""
-            if argv0 and argv0.endswith(".py"):
+            if argv0 and argv0.endswith(".py") and Path(argv0).name != "__main__.py":
                 QProcess.startDetached(sys.executable, [argv0, *sys.argv[1:]])
             else:
                 QProcess.startDetached(sys.executable, ["-m", "pyegclamui", *sys.argv[1:]])

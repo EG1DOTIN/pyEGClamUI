@@ -14,7 +14,7 @@ from typing import Any, BinaryIO, Dict, List, Optional, Tuple, Union
 
 from pyegclamui.core.config import Config
 
-_RE_CLAMD_FOUND_OR_ERROR = re.compile(r"^(.*?):\s+(.+?)\s+(FOUND|ERROR)$")
+_RE_CLAMD_ERROR = re.compile(r"^(.*?):\s+(.+?)\s+ERROR$")
 _RE_CLAMD_OK = re.compile(r"^(.*):\s+OK$")
 
 
@@ -209,14 +209,20 @@ class ClamDaemonClient:
         if m_ok:
             return {"status": "OK", "path": m_ok.group(1).strip(), "threat": "", "error": ""}
 
-        m_fe = _RE_CLAMD_FOUND_OR_ERROR.match(line)
-        if m_fe:
-            file_path = m_fe.group(1).strip()
-            detail = m_fe.group(2).strip()
-            kind = m_fe.group(3)
-            if kind == "FOUND":
-                return {"status": "FOUND", "path": file_path, "threat": detail, "error": ""}
-            return {"status": "ERROR", "path": file_path, "threat": "", "error": detail}
+        if line.endswith("FOUND"):
+            parts = line.rsplit(":", 1)
+            if len(parts) == 2:
+                threat = parts[1].strip()[:-5].strip()
+                return {"status": "FOUND", "path": parts[0].strip(), "threat": threat, "error": ""}
+
+        m_err = _RE_CLAMD_ERROR.match(line)
+        if m_err:
+            return {
+                "status": "ERROR",
+                "path": m_err.group(1).strip(),
+                "threat": "",
+                "error": m_err.group(2).strip(),
+            }
 
         parts = line.rsplit(":", 1)
         if len(parts) < 2:
@@ -231,7 +237,14 @@ class ClamDaemonClient:
         cancel_event: Optional[Any] = None,
     ) -> List[Dict[str, Any]]:
         """Executes a path-based clamd scan command with control-char injection protection."""
-        path_str = str(Path(target_path).resolve())
+        raw_str = str(target_path)
+        if any(ch in raw_str for ch in ("\r", "\n", "\x00")):
+            return [{
+                "status": "ERROR",
+                "path": raw_str.replace("\r", "").replace("\n", "").replace("\x00", ""),
+                "error": "Rejected path containing control characters.",
+            }]
+        path_str = str(Path(raw_str).resolve())
         if any(ch in path_str for ch in ("\r", "\n", "\x00")):
             return [{
                 "status": "ERROR",
