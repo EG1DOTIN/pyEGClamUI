@@ -226,12 +226,19 @@ class ClamSetupDialog(QDialog):
             self.resize(self.width(), self.height() + 120)
 
     def on_copy_log_clicked(self):
-        """Copies console buffer to system clipboard."""
+        """Copies console buffer to system clipboard with temporary confirmation."""
         clipboard = QApplication.clipboard()
         if clipboard:
             clipboard.setText(self.txt_console.toPlainText())
             self.btn_copy_log.setText("Copied!")
-            self.btn_copy_log.setEnabled(False)
+            from PySide6.QtCore import QTimer
+            QTimer.singleShot(1500, self._reset_copy_button)
+
+    def _reset_copy_button(self):
+        try:
+            self.btn_copy_log.setText("Copy Output")
+        except RuntimeError:
+            pass
 
     def on_auto_install_clicked(self):
         """Starts background worker for automatic ClamAV installation."""

@@ -195,12 +195,6 @@ def main() -> int:
 
     install_crash_handler(QApplication)
 
-    # Ensure High-DPI support
-    if hasattr(Qt, "AA_EnableHighDpiScaling"):
-        QApplication.setAttribute(Qt.AA_EnableHighDpiScaling, True)
-    if hasattr(Qt, "AA_UseHighDpiPixmaps"):
-        QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
-
     app = QApplication(sys.argv)
     app.setApplicationName("pyEGClamUI")
     app.setOrganizationName("EG1")
@@ -218,6 +212,7 @@ def main() -> int:
 
     def show_dashboard():
         window.showNormal()
+        window.raise_()
         window.activateWindow()
 
     # Initialize System Tray

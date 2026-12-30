@@ -18,12 +18,15 @@ from typing import Callable, List, Optional, Tuple
 from pyegclamui import __version__
 from pyegclamui.core.config import Config
 from pyegclamui.core.detector import ClamEngineDetector
+from pyegclamui.core.logger import get_logger
 from pyegclamui.core.process import (
     format_subprocess_os_error,
     is_windows_64bit_os,
     run_hidden_process,
     spawn_hidden_process,
 )
+
+logger = get_logger("setup_engine")
 
 # Single source of truth for pinned latest stable ClamAV Windows release
 CLAMAV_WINDOWS_VERSION = "1.5.5"
@@ -494,7 +497,7 @@ class ClamEngineInstaller:
                     winreg.CloseKey(key)
                 return True
             except Exception as e:
-                print(f"[Setup] Registry PATH registration notice: {e}")
+                logger.warning("Registry PATH registration notice: %s", e)
         return True
 
 

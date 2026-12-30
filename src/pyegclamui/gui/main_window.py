@@ -176,6 +176,7 @@ class MainWindow(QMainWindow):
         """Switches to the Quarantine tab and brings window to focus."""
         self.tabs.setCurrentIndex(2)
         self.showNormal()
+        self.raise_()
         self.activateWindow()
 
     def on_toggle_protection_from_tray(self, checked: bool):
@@ -1336,21 +1337,6 @@ class MainWindow(QMainWindow):
             self.txt_freshclam_path.setText(self.config.get("scan_settings", "custom_freshclam_path", "") or "")
             self.refresh_status(force=True)
 
-    def on_browse_clamscan(self):
-        file, _ = QFileDialog.getOpenFileName(self, "Select clamscan executable", "", "Executables (*.exe);;All Files (*)")
-        if file:
-            self.txt_clamscan_path.setText(file)
-
-    def on_browse_clamd(self):
-        file, _ = QFileDialog.getOpenFileName(self, "Select clamd executable", "", "Executables (*.exe);;All Files (*)")
-        if file:
-            self.txt_clamd_path.setText(file)
-
-    def on_browse_freshclam(self):
-        file, _ = QFileDialog.getOpenFileName(self, "Select freshclam executable", "", "Executables (*.exe);;All Files (*)")
-        if file:
-            self.txt_freshclam_path.setText(file)
-
     def on_browse_watch_slot1(self):
         folder = QFileDialog.getExistingDirectory(self, "Select Folder 1 to Monitor", self.txt_watch_slot1.text())
         if folder:
@@ -1368,8 +1354,7 @@ class MainWindow(QMainWindow):
 
     def on_generate_guest_id_clicked(self):
         self.txt_user_id.setText(generate_guest_id())
-        self.btn_gen_guest.setEnabled(False)
-        self.btn_gen_guest.setToolTip("Guest ID already generated")
+        self.btn_gen_guest.setToolTip("Click to generate another random Guest ID")
 
     def on_telemetry_master_toggled(self, checked: bool):
         self.telem_sub_widget.setEnabled(checked)
@@ -1775,29 +1760,6 @@ class MainWindow(QMainWindow):
         apply_dark_titlebar(dlg)
         dlg.exec()
 
-    def on_take_screenshot_clicked(self):
-        try:
-            pixmap = self.grab()
-            save_dir = AppPaths.get_logs_dir()
-            from datetime import datetime
-            filename = f"screenshot-{datetime.now().strftime('%Y%m%d-%H%M%S')}.png"
-            target_path = save_dir / filename
-            pixmap.save(str(target_path), "PNG")
-
-            msg = QMessageBox(self)
-            msg.setWindowTitle("Screenshot Captured")
-            msg.setText("Application screenshot saved successfully.")
-            msg.setInformativeText(f"Saved to:\n{target_path}\n\nYou can attach this image when reporting an issue.")
-            msg.setIcon(QMessageBox.Information)
-            btn_folder = msg.addButton("Open Folder", QMessageBox.ActionRole)
-            msg.addButton(QMessageBox.Ok)
-            apply_dark_titlebar(msg)
-            msg.exec()
-            if msg.clickedButton() == btn_folder:
-                open_log_folder()
-        except Exception as e:
-            QMessageBox.warning(self, "Screenshot Failed", f"Could not capture screenshot: {e}")
-
     def on_banner_action_clicked(self):
         """Handles contextual primary action button on the Status banner."""
         audit = self.detector.inspect()
@@ -1866,15 +1828,6 @@ class MainWindow(QMainWindow):
                 "ClamD Service Notice",
                 f"{msg}\n\npyEGClamUI will continue operating safely using standalone engine fallback mode."
             )
-
-    def on_update_completed(self, success: bool, msg: str):
-        self.update_btn.setEnabled(True)
-        self.update_btn.setText("Check for Updates")
-        self.refresh_status()
-        if success:
-            QMessageBox.information(self, "Update Status", msg)
-        else:
-            QMessageBox.warning(self, "Update Failed", msg)
 
     def on_real_time_threat(self, threat_info: dict):
         """Thread-safe entrypoint for Real-Time Guard threat notifications."""

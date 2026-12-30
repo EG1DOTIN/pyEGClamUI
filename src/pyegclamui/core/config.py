@@ -5,7 +5,9 @@ Stores user settings and state in standard, human-readable JSON files.
 
 import copy
 import json
+import logging
 import os
+import secrets
 import sys
 import tempfile
 import threading
@@ -14,6 +16,8 @@ from pathlib import Path
 from typing import Any, Dict, Iterator, List
 
 from pyegclamui import __version__
+
+_config_logger = logging.getLogger("pyegclamui.config")
 
 
 class AppPaths:
@@ -210,7 +214,7 @@ class Config:
                     self._ensure_user_id()
                     return
                 except Exception as e:
-                    print(f"[Config] Error reading {self.config_file}: {e}, using defaults.")
+                    _config_logger.warning("Error reading %s: %s; using defaults.", self.config_file, e)
             self.data = copy.deepcopy(self.DEFAULT_CONFIG)
             self._ensure_user_id()
             self.save()
@@ -219,8 +223,7 @@ class Config:
         """Generates an anonymous user ID if none exists."""
         profile = self.data.setdefault("user_profile", {})
         if not profile.get("user_id"):
-            import random
-            profile["user_id"] = f"Guest{random.randint(10000000, 99999999)}"
+            profile["user_id"] = f"Guest{10000000 + secrets.randbelow(90000000)}"
 
 
     def save(self) -> None:
@@ -246,7 +249,7 @@ class Config:
                         pass
                     raise
             except Exception as e:
-                print(f"[Config] Failed to save {self.config_file}: {e}")
+                _config_logger.error("Failed to save %s: %s", self.config_file, e)
 
     @contextmanager
     def batch(self) -> Iterator[None]:

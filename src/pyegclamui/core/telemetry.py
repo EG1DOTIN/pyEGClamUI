@@ -5,8 +5,8 @@ Communicates with Firebase Firestore REST API using Python's standard library.
 
 import json
 import os
-import random
 import re
+import secrets
 import socket
 import sys
 import threading
@@ -33,7 +33,7 @@ _IPV4_RE = re.compile(r"\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]
 
 def generate_guest_id() -> str:
     """Generates an anonymous user identifier like Guest48291042."""
-    rand_digits = random.randint(10000000, 99999999)
+    rand_digits = 10000000 + secrets.randbelow(90000000)
     return f"Guest{rand_digits}"
 
 

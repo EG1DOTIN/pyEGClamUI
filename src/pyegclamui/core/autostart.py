@@ -8,6 +8,10 @@ import plistlib
 import sys
 from pathlib import Path
 
+from pyegclamui.core.logger import get_logger
+
+logger = get_logger("autostart")
+
 
 class AutoStartManager:
     """Manages OS startup auto-launch entries (Windows Registry / Linux XDG Autostart)."""
@@ -102,7 +106,7 @@ class AutoStartManager:
             finally:
                 winreg.CloseKey(key)
         except Exception as e:
-            print(f"[AutoStartManager] Windows registry error: {e}")
+            logger.error("Windows registry error: %s", e)
             return False
 
     # --- Linux XDG Autostart (~/.config/autostart/) ---
@@ -137,7 +141,7 @@ class AutoStartManager:
                     desktop_file.unlink()
             return True
         except Exception as e:
-            print(f"[AutoStartManager] Linux autostart error: {e}")
+            logger.error("Linux autostart error: %s", e)
             return False
 
     # --- macOS LaunchAgent (~/Library/LaunchAgents/) ---
@@ -172,6 +176,6 @@ class AutoStartManager:
                     plist_file.unlink()
             return True
         except Exception as e:
-            print(f"[AutoStartManager] macOS launchd error: {e}")
+            logger.error("macOS launchd error: %s", e)
             return False
 
