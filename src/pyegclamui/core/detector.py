@@ -8,6 +8,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -25,17 +26,41 @@ class ClamEngineDetector:
     """Discovers and inspects installed ClamAV binaries and running daemons."""
 
     STANDARD_UNIX_SOCKETS = ClamDaemonClient.STANDARD_UNIX_SOCKETS
+    _shared_lock = threading.RLock()
+    _shared_cached_version: Optional[Tuple[float, Dict[str, Any]]] = None
+    _shared_cached_inspect: Optional[Tuple[float, Dict[str, Any]]] = None
+    _shared_pe_cache: Dict[str, Tuple[float, bool]] = {}
 
     def __init__(self):
         self.config = Config.get_instance()
-        self._cached_version: Optional[Tuple[float, Dict[str, Any]]] = None
-        self._cached_inspect: Optional[Tuple[float, Dict[str, Any]]] = None
         self._cache_ttl: float = 6.0
 
+    @property
+    def _cached_version(self) -> Optional[Tuple[float, Dict[str, Any]]]:
+        with ClamEngineDetector._shared_lock:
+            return ClamEngineDetector._shared_cached_version
+
+    @_cached_version.setter
+    def _cached_version(self, value: Optional[Tuple[float, Dict[str, Any]]]) -> None:
+        with ClamEngineDetector._shared_lock:
+            ClamEngineDetector._shared_cached_version = value
+
+    @property
+    def _cached_inspect(self) -> Optional[Tuple[float, Dict[str, Any]]]:
+        with ClamEngineDetector._shared_lock:
+            return ClamEngineDetector._shared_cached_inspect
+
+    @_cached_inspect.setter
+    def _cached_inspect(self, value: Optional[Tuple[float, Dict[str, Any]]]) -> None:
+        with ClamEngineDetector._shared_lock:
+            ClamEngineDetector._shared_cached_inspect = value
+
     def invalidate_cache(self) -> None:
-        """Clears cached inspect and engine version data."""
-        self._cached_version = None
-        self._cached_inspect = None
+        """Clears shared inspect, version, and PE compatibility caches across all instances."""
+        with ClamEngineDetector._shared_lock:
+            ClamEngineDetector._shared_cached_version = None
+            ClamEngineDetector._shared_cached_inspect = None
+            ClamEngineDetector._shared_pe_cache.clear()
 
     @classmethod
     def get_standard_windows_paths(cls) -> List[Path]:
@@ -77,14 +102,25 @@ class ClamEngineDetector:
             Path("/opt/local/sbin"),
         ]
 
-    @staticmethod
-    def _is_usable_executable(candidate: Path) -> bool:
-        """Checks file existence, execute permission, and Windows PE compatibility."""
+    @classmethod
+    def _is_usable_executable(cls, candidate: Path) -> bool:
+        """Checks file existence, execute permission, and cached Windows PE compatibility."""
         if not candidate.is_file():
             return False
         if sys.platform == "win32":
-            ok, _ = is_compatible_windows_binary(candidate)
-            return ok
+            try:
+                mtime = candidate.stat().st_mtime
+                key = str(candidate)
+                with cls._shared_lock:
+                    cached = cls._shared_pe_cache.get(key)
+                    if cached and cached[0] == mtime:
+                        return cached[1]
+                ok, _ = is_compatible_windows_binary(candidate)
+                with cls._shared_lock:
+                    cls._shared_pe_cache[key] = (mtime, ok)
+                return ok
+            except OSError:
+                return False
         return os.access(candidate, os.X_OK)
 
     def find_executable(self, binary_name: str, custom_key: Optional[str] = None) -> Optional[str]:

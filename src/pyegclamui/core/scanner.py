@@ -70,6 +70,8 @@ class ClamScanner:
         self.current_process: Optional[subprocess.Popen] = None
         self.is_running = False
         self._cancelled = False
+        self._cancel_event = threading.Event()
+        self._state_lock = threading.RLock()
 
     def get_system_drives(self) -> List[str]:
         """Cross-platform drive partition enumeration using psutil."""
@@ -295,6 +297,7 @@ class ClamScanner:
         """Executes high-performance scan using clamd Unix domain or TCP socket."""
         self.is_running = True
         self._cancelled = False
+        self._cancel_event.clear()
         report = ScanReport(scan_type=scan_type)
 
         if not targets:
@@ -310,11 +313,13 @@ class ClamScanner:
 
         try:
             for target in targets:
-                if self._cancelled:
+                if self._cancelled or self._cancel_event.is_set():
                     break
-                results = self.daemon_client.scan_path(target, contscan=True)
+                results = self.daemon_client.scan_path(
+                    target, contscan=True, cancel_event=self._cancel_event
+                )
                 for res in results:
-                    if self._cancelled:
+                    if self._cancelled or self._cancel_event.is_set():
                         break
                     status = res.get("status")
                     file_path = res.get("path", "")
@@ -601,15 +606,18 @@ class ClamScanner:
         return report
 
     def stop(self) -> None:
-        """Gracefully terminates the active scan process."""
-        self._cancelled = True
-        if self.current_process and self.current_process.poll() is None:
+        """Gracefully terminates the active scan process or daemon stream."""
+        with self._state_lock:
+            self._cancelled = True
+            self._cancel_event.set()
+            proc = self.current_process
+        if proc and proc.poll() is None:
             try:
-                self.current_process.terminate()
-                self.current_process.wait(timeout=2)
+                proc.terminate()
+                proc.wait(timeout=2)
             except Exception:
                 try:
-                    self.current_process.kill()
+                    proc.kill()
                 except Exception:
                     pass
         self.is_running = False

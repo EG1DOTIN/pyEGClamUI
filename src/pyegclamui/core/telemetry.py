@@ -12,6 +12,7 @@ import sys
 import threading
 import urllib.error
 import urllib.request
+from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Tuple
@@ -350,8 +351,7 @@ class TelemetryManager:
                 return "No error log files found."
 
             with open(error_logs[0], "r", encoding="utf-8", errors="replace") as f:
-                lines = f.readlines()
-                snippet = "".join(lines[-max_lines:])
+                snippet = "".join(deque(f, maxlen=max_lines))
                 return sanitize_log_text(snippet)
         except Exception as e:
             return f"Could not read error log: {e}"

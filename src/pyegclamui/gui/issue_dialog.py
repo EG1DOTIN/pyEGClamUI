@@ -6,6 +6,7 @@ and self-managed screen clipping.
 
 import subprocess
 import sys
+import threading
 from typing import Optional
 
 import psutil
@@ -32,18 +33,22 @@ class IssueDialog(QDialog):
     """Interactive issue reporter supporting private cloud dispatch and sanitized GitHub markdown."""
 
     _submission_finished = Signal(bool, str)
+    _specs_ready = Signal(str)
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.telemetry_mgr = TelemetryManager()
         self.detector = ClamEngineDetector()
+        self._closed = False
         self._submission_finished.connect(self._handle_submission_result)
+        self._specs_ready.connect(self._apply_specs_summary)
 
         self.setWindowTitle("Report an Issue or Bug - pyEGClamUI")
         self.resize(600, 560)
         self.setWindowFlags(self.windowFlags() & ~Qt.WindowContextHelpButtonHint)
 
         self.setup_ui()
+        self._load_specs_async()
 
     def setup_ui(self):
         layout = QVBoxLayout(self)
@@ -81,11 +86,7 @@ class IssueDialog(QDialog):
         specs_layout = QVBoxLayout(specs_card)
         specs_layout.setSpacing(4)
 
-        # Gather System Specs
-        engine_info = self.detector.get_engine_version()
-        clam_ver = engine_info.get("clamav_version", "Not Detected")
-        db_ver = engine_info.get("db_version", "Unknown")
-
+        # Gather System Specs (non-blocking placeholder; engine version loads async)
         try:
             mem = psutil.virtual_memory()
             total_ram = f"{round(mem.total / (1024 ** 3), 1)} GB"
@@ -97,10 +98,10 @@ class IssueDialog(QDialog):
         self.specs_summary = (
             f"• OS: {sys.platform} | Python: {sys.version.split()[0]}\n"
             f"• System Memory: {total_ram} Total ({avail_ram} Available)\n"
-            f"• ClamAV Engine: {clam_ver} | Signatures: {db_ver}"
+            f"• ClamAV Engine: Checking... | Signatures: Checking..."
         )
-        specs_lbl = QLabel(self.specs_summary)
-        specs_layout.addWidget(specs_lbl)
+        self.specs_lbl = QLabel(self.specs_summary)
+        specs_layout.addWidget(self.specs_lbl)
         layout.addWidget(specs_card)
 
         # User Issue Description
@@ -257,6 +258,40 @@ class IssueDialog(QDialog):
             "You can now paste it into GitHub Issues.",
         )
 
+    def _load_specs_async(self):
+        def _worker():
+            engine_info = self.detector.get_engine_version()
+            clam_ver = engine_info.get("clamav_version", "Not Detected")
+            db_ver = engine_info.get("db_version", "Unknown")
+            try:
+                mem = psutil.virtual_memory()
+                total_ram = f"{round(mem.total / (1024 ** 3), 1)} GB"
+                avail_ram = f"{round(mem.available / (1024 ** 3), 1)} GB"
+            except Exception:
+                total_ram = "Unknown"
+                avail_ram = "Unknown"
+            summary = (
+                f"• OS: {sys.platform} | Python: {sys.version.split()[0]}\n"
+                f"• System Memory: {total_ram} Total ({avail_ram} Available)\n"
+                f"• ClamAV Engine: {clam_ver} | Signatures: {db_ver}"
+            )
+            if not self._closed:
+                try:
+                    self._specs_ready.emit(summary)
+                except RuntimeError:
+                    pass
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _apply_specs_summary(self, summary: str):
+        self.specs_summary = summary
+        if hasattr(self, "specs_lbl"):
+            self.specs_lbl.setText(summary)
+
+    def closeEvent(self, event):
+        self._closed = True
+        super().closeEvent(event)
+
     def _submit_privately(self):
         """Dispatches report directly to Firestore issue_reports collection."""
         description = self.txt_description.toPlainText().strip()
@@ -269,10 +304,17 @@ class IssueDialog(QDialog):
         self.btn_submit.setEnabled(False)
         self.btn_submit.setText("Submitting...")
 
+        def _safe_emit(ok: bool, msg: str):
+            if not self._closed:
+                try:
+                    self._submission_finished.emit(ok, msg)
+                except RuntimeError:
+                    pass
+
         self.telemetry_mgr.send_issue_report_async(
             description=description,
             include_logs=self.chk_logs.isChecked(),
-            on_complete=self._submission_finished.emit,
+            on_complete=_safe_emit,
         )
 
     def _handle_submission_result(self, success: bool, msg: str):

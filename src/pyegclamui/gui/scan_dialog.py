@@ -70,6 +70,8 @@ class ScanDialog(QDialog):
         self.targets = targets
         self.worker: Optional[ScanWorker] = None
         self._scanned_count = 0
+        self._pending_progress_path: Optional[str] = None
+        self._last_ui_flush_ts: float = 0.0
         self.elapsed_seconds = 0
         self.report: Optional[ScanReport] = None
         self.start_time = datetime.now()
@@ -174,6 +176,12 @@ class ScanDialog(QDialog):
         self.elapsed_timer.timeout.connect(self.update_elapsed_time)
         self.elapsed_timer.start(1000)
 
+        # Throttled timer (10 Hz) for high-throughput file progress updates
+        self._ui_progress_timer = QTimer(self)
+        self._ui_progress_timer.setInterval(100)
+        self._ui_progress_timer.timeout.connect(self._flush_progress_ui)
+        self._ui_progress_timer.start()
+
     def start_scan(self):
         self.worker = ScanWorker(self.scanner, self.scan_type, self.targets)
         self.worker.file_scanned.connect(self.on_file_scanned)
@@ -187,9 +195,24 @@ class ScanDialog(QDialog):
         self.timer_label.setText(f"Elapsed: {elapsed}s")
 
     def on_file_scanned(self, filepath: str):
-        self.current_file_label.setText(f"Scanning: {filepath}")
+        import time
         self._scanned_count += 1
-        self.files_count_label.setText(f"Scanned Files: {self._scanned_count}")
+        self._pending_progress_path = filepath
+        now = time.monotonic()
+        if self._scanned_count == 1 or (now - self._last_ui_flush_ts) >= 0.1:
+            self._flush_progress_ui()
+
+    def _flush_progress_ui(self):
+        if self._pending_progress_path is not None:
+            import time
+            path_text = self._pending_progress_path
+            self._pending_progress_path = None
+            self._last_ui_flush_ts = time.monotonic()
+            fm = self.current_file_label.fontMetrics()
+            max_w = max(240, self.current_file_label.width() - 20)
+            elided = fm.elidedText(f"Scanning: {path_text}", Qt.ElideMiddle, max_w)
+            self.current_file_label.setText(elided)
+            self.files_count_label.setText(f"Scanned Files: {self._scanned_count}")
 
     def on_threat_found(self, threat_info: dict):
         row = self.threats_table.rowCount()
@@ -219,6 +242,8 @@ class ScanDialog(QDialog):
     def on_scan_completed(self, report: ScanReport):
         self.report = report
         self.elapsed_timer.stop()
+        if hasattr(self, "_ui_progress_timer"):
+            self._ui_progress_timer.stop()
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(100)
 

@@ -41,6 +41,8 @@ class TimestampedFileHandler(logging.Handler):
         self.lock = threading.RLock()
         self.stream = None
         self.current_path: Optional[Path] = None
+        self._written_bytes = 0
+        self._emit_count = 0
         self._ensure_file()
 
     def _get_new_path(self) -> Path:
@@ -76,6 +78,11 @@ class TimestampedFileHandler(logging.Handler):
                 except Exception:
                     pass
             self.stream = open(self.current_path, "a", encoding="utf-8")
+            try:
+                self._written_bytes = self.current_path.stat().st_size
+            except OSError:
+                self._written_bytes = 0
+            self._emit_count = 0
         except OSError:
             self.current_path = None
             self.stream = None
@@ -83,13 +90,26 @@ class TimestampedFileHandler(logging.Handler):
     def emit(self, record: logging.LogRecord):
         with self.lock:
             try:
-                if self.current_path and self.current_path.exists():
-                    if self.current_path.stat().st_size >= self.max_bytes:
-                        self._ensure_file()
+                self._emit_count += 1
+                needs_rotate = self._written_bytes >= self.max_bytes
+                if not needs_rotate and self._emit_count >= 100:
+                    self._emit_count = 0
+                    if not self.current_path or not self.current_path.exists():
+                        needs_rotate = True
+                    else:
+                        try:
+                            self._written_bytes = self.current_path.stat().st_size
+                            needs_rotate = self._written_bytes >= self.max_bytes
+                        except OSError:
+                            needs_rotate = True
+                if needs_rotate:
+                    self._ensure_file()
                 msg = self.format(record) + "\n"
                 if self.stream:
+                    encoded_len = len(msg.encode("utf-8", errors="replace"))
                     self.stream.write(msg)
                     self.stream.flush()
+                    self._written_bytes += encoded_len
             except Exception:
                 self.handleError(record)
 

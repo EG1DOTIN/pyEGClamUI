@@ -5,6 +5,7 @@ Watches critical user directories and triggers background scans on file completi
 
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Set
 
@@ -64,13 +65,22 @@ def is_file_ready_for_scan(file_path: Path) -> bool:
 class DebouncedScanHandler(FileSystemEventHandler):
     """Batches and debounces filesystem events to scan only fully-written files."""
 
-    def __init__(self, on_file_ready: Callable[[str], None], debounce_seconds: float = 1.5):
+    MAX_PENDING_FILES = 5000
+
+    def __init__(
+        self,
+        on_file_ready: Callable[[str], None],
+        debounce_seconds: float = 1.5,
+        max_workers: int = 2,
+    ):
         super().__init__()
         self.on_file_ready = on_file_ready
         self.debounce_seconds = debounce_seconds
         self.pending_files: Dict[str, float] = {}
+        self._in_flight: Set[str] = set()
         self._lock = threading.Lock()
         self._stop_event = threading.Event()
+        self._executor = ThreadPoolExecutor(max_workers=max(1, max_workers), thread_name_prefix="rt-scan")
         self._timer_thread = threading.Thread(target=self._process_queue, daemon=True)
         self._timer_thread.start()
 
@@ -96,7 +106,21 @@ class DebouncedScanHandler(FileSystemEventHandler):
             return
 
         with self._lock:
+            if file_path not in self.pending_files and len(self.pending_files) >= self.MAX_PENDING_FILES:
+                # Evict oldest entry to keep memory bounded during bulk unpacks
+                oldest_key = min(self.pending_files, key=self.pending_files.get)
+                del self.pending_files[oldest_key]
             self.pending_files[file_path] = time.time()
+
+    def _run_dispatch(self, path_str: str) -> None:
+        try:
+            if is_file_ready_for_scan(Path(path_str)):
+                self.on_file_ready(path_str)
+        except Exception as e:
+            logger.error("Error dispatching %s: %s", path_str, e)
+        finally:
+            with self._lock:
+                self._in_flight.discard(path_str)
 
     def _process_queue(self):
         while not self._stop_event.is_set():
@@ -110,22 +134,30 @@ class DebouncedScanHandler(FileSystemEventHandler):
             with self._lock:
                 for path_str, last_mod in list(self.pending_files.items()):
                     if now - last_mod >= self.debounce_seconds:
+                        if path_str in self._in_flight:
+                            continue
                         ready_files.append(path_str)
+                        self._in_flight.add(path_str)
                         del self.pending_files[path_str]
 
             for path_str in ready_files:
-                path_obj = Path(path_str)
-                if is_file_ready_for_scan(path_obj):
-                    try:
-                        self.on_file_ready(path_str)
-                    except Exception as e:
-                        logger.error(f"Error dispatching {path_str}: {e}")
+                if self._stop_event.is_set():
+                    break
+                try:
+                    self._executor.submit(self._run_dispatch, path_str)
+                except RuntimeError:
+                    with self._lock:
+                        self._in_flight.discard(path_str)
+                    break
 
     def stop(self):
-        """Signals worker thread to terminate and clears pending queue."""
+        """Signals worker thread to terminate, clears pending queue, and shuts down pool."""
         self._stop_event.set()
         with self._lock:
             self.pending_files.clear()
+        if self._timer_thread.is_alive() and threading.current_thread() is not self._timer_thread:
+            self._timer_thread.join(timeout=1.5)
+        self._executor.shutdown(wait=False, cancel_futures=True)
 
 
 class RealTimeGuard:

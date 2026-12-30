@@ -154,8 +154,6 @@ def run_pyinstaller(plat_info: dict, onefile: bool = True) -> Path:
         "--collect-all",
         "pyegclamui",
         "--hidden-import",
-        "clamd",
-        "--hidden-import",
         "watchdog",
         "--hidden-import",
         "psutil",

@@ -547,9 +547,11 @@ class TkinterApp:
     # Event Queue Polling
     # --------------------------------------------------------------------------
     def _poll_event_queue(self):
+        processed = 0
         try:
-            while True:
+            while processed < 50:
                 msg = self.event_queue.get_nowait()
+                processed += 1
                 ev_type = msg[0]
 
                 if ev_type == "progress_file":
@@ -658,8 +660,13 @@ class TkinterApp:
 
         except queue.Empty:
             pass
+        except tk.TclError:
+            return
 
-        self.root.after(50, self._poll_event_queue)
+        try:
+            self.root.after(50, self._poll_event_queue)
+        except tk.TclError:
+            pass
 
     def _log_msg(self, msg: str, tag: str = "info"):
         self.txt_log.insert(tk.END, msg + "\n", tag)

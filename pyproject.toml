@@ -41,7 +41,6 @@ classifiers = [
 
 dependencies = [
     "PySide6>=6.2.0; platform_machine != 'i686' and platform_machine != 'i386' and platform_machine != 'x86' and platform_machine != 'armv7l'",
-    "clamd>=1.0.2",
     "psutil>=5.9.0",
     "watchdog>=3.0.0",
     "send2trash>=1.8.0",

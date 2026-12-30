@@ -187,6 +187,7 @@ class ClamSetupDialog(QDialog):
         # Verbose Terminal Viewer
         self.txt_console = QPlainTextEdit()
         self.txt_console.setReadOnly(True)
+        self.txt_console.setMaximumBlockCount(1500)
         self.txt_console.setMaximumHeight(150)
         self.txt_console.setStyleSheet(
             "background-color: #0b0e14; color: #38bdf8; "
@@ -346,8 +347,7 @@ class ClamSetupDialog(QDialog):
 
     def closeEvent(self, event):
         if self.worker and self.worker.isRunning():
+            self.installer.is_cancelling = True
             self.worker.quit()
-            if not self.worker.wait(500):
-                self.worker.terminate()
-                self.worker.wait(500)
+            self.worker.wait(2500)
         super().closeEvent(event)

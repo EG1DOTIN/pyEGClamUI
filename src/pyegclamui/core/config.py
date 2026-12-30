@@ -8,8 +8,10 @@ import json
 import os
 import sys
 import tempfile
+import threading
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, Iterator, List
 
 from pyegclamui import __version__
 
@@ -125,6 +127,7 @@ class Config:
     """Manages application settings and preferences."""
 
     _instance = None
+    _instance_lock = threading.RLock()
 
     DEFAULT_CONFIG: Dict[str, Any] = {
         "preferences": {
@@ -181,29 +184,36 @@ class Config:
 
     def __init__(self):
         self.config_file = AppPaths.get_config_dir() / "config.json"
+        self._lock = threading.RLock()
+        self._defer_save = False
+        self._dirty = False
         self.data: Dict[str, Any] = {}
         self.load()
 
     @classmethod
     def get_instance(cls) -> "Config":
-        if cls._instance is None:
-            cls._instance = Config()
-        return cls._instance
+        with cls._instance_lock:
+            if cls._instance is None:
+                cls._instance = Config()
+            return cls._instance
 
     def load(self) -> None:
         """Loads configuration from JSON file or populates defaults if missing."""
-        if self.config_file.exists():
-            try:
-                with open(self.config_file, "r", encoding="utf-8") as f:
-                    loaded = json.load(f)
+        with self._lock:
+            if self.config_file.exists():
+                try:
+                    with open(self.config_file, "r", encoding="utf-8") as f:
+                        loaded = json.load(f)
+                    if not isinstance(loaded, dict):
+                        raise ValueError("Root config JSON must be an object")
                     self.data = self._deep_merge(self.DEFAULT_CONFIG, loaded)
                     self._ensure_user_id()
                     return
-            except Exception as e:
-                print(f"[Config] Error reading {self.config_file}: {e}, using defaults.")
-        self.data = json.loads(json.dumps(self.DEFAULT_CONFIG))
-        self._ensure_user_id()
-        self.save()
+                except Exception as e:
+                    print(f"[Config] Error reading {self.config_file}: {e}, using defaults.")
+            self.data = copy.deepcopy(self.DEFAULT_CONFIG)
+            self._ensure_user_id()
+            self.save()
 
     def _ensure_user_id(self):
         """Generates an anonymous user ID if none exists."""
@@ -215,33 +225,53 @@ class Config:
 
     def save(self) -> None:
         """Persists current configuration atomically to JSON file."""
-        try:
-            self.config_file.parent.mkdir(parents=True, exist_ok=True)
-            fd, tmp_name = tempfile.mkstemp(
-                prefix=".config_", suffix=".tmp", dir=str(self.config_file.parent)
-            )
+        with self._lock:
+            if self._defer_save:
+                self._dirty = True
+                return
             try:
-                with os.fdopen(fd, "w", encoding="utf-8") as f:
-                    json.dump(self.data, f, indent=4, ensure_ascii=False)
-                os.replace(tmp_name, self.config_file)
-            except Exception:
+                self.config_file.parent.mkdir(parents=True, exist_ok=True)
+                fd, tmp_name = tempfile.mkstemp(
+                    prefix=".config_", suffix=".tmp", dir=str(self.config_file.parent)
+                )
                 try:
-                    os.unlink(tmp_name)
-                except OSError:
-                    pass
-                raise
-        except Exception as e:
-            print(f"[Config] Failed to save {self.config_file}: {e}")
+                    with os.fdopen(fd, "w", encoding="utf-8") as f:
+                        json.dump(self.data, f, indent=4, ensure_ascii=False)
+                    os.replace(tmp_name, self.config_file)
+                    self._dirty = False
+                except Exception:
+                    try:
+                        os.unlink(tmp_name)
+                    except OSError:
+                        pass
+                    raise
+            except Exception as e:
+                print(f"[Config] Failed to save {self.config_file}: {e}")
+
+    @contextmanager
+    def batch(self) -> Iterator[None]:
+        """Defers disk writes inside the block so multiple set() calls flush atomically once."""
+        with self._lock:
+            prev_defer = self._defer_save
+            self._defer_save = True
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._defer_save = prev_defer
+                if not prev_defer and self._dirty:
+                    self.save()
 
     def get(self, *keys: str, default: Any = None) -> Any:
         """Navigates hierarchical keys: config.get('preferences', 'theme')."""
-        curr = self.data
-        for key in keys:
-            if isinstance(curr, dict) and key in curr:
-                curr = curr[key]
-            else:
-                return default
-        return curr
+        with self._lock:
+            curr = self.data
+            for key in keys:
+                if isinstance(curr, dict) and key in curr:
+                    curr = curr[key]
+                else:
+                    return default
+            return curr
 
     def set(self, *keys_and_value: Any) -> None:
         """Sets a value: config.set('preferences', 'theme', 'light')."""
@@ -250,23 +280,31 @@ class Config:
         keys = keys_and_value[:-1]
         value = keys_and_value[-1]
 
-        curr = self.data
-        for key in keys[:-1]:
-            curr = curr.setdefault(key, {})
-        curr[keys[-1]] = value
-        self.save()
+        with self._lock:
+            curr = self.data
+            for key in keys[:-1]:
+                nxt = curr.get(key)
+                if not isinstance(nxt, dict):
+                    nxt = {}
+                    curr[key] = nxt
+                curr = nxt
+            curr[keys[-1]] = value
+            self.save()
 
     def reset_defaults(self) -> None:
         """Resets all configuration values to defaults."""
-        self.data = json.loads(json.dumps(self.DEFAULT_CONFIG))
-        self.save()
+        with self._lock:
+            self.data = copy.deepcopy(self.DEFAULT_CONFIG)
+            self.save()
 
     @staticmethod
     def _deep_merge(default: dict, override: dict) -> dict:
         result = copy.deepcopy(default)
         for k, v in override.items():
-            if k in result and isinstance(result[k], dict) and isinstance(v, dict):
-                result[k] = Config._deep_merge(result[k], v)
+            if k in result and isinstance(result[k], dict):
+                if isinstance(v, dict):
+                    result[k] = Config._deep_merge(result[k], v)
+                # Ignore non-dict overrides for dict sections to prevent runtime crashes
             else:
                 result[k] = copy.deepcopy(v)
         return result

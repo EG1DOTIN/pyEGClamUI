@@ -3,6 +3,8 @@ First-run privacy onboarding and transparency welcome modal for pyEGClamUI.
 Provides clear, honest user agency over anonymous metrics before any network activity occurs.
 """
 
+import threading
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QDialog,
@@ -185,7 +187,16 @@ class WelcomeDialog(QDialog):
         )
 
     def _select_mode(self, mode: str):
-        """Persists user decision and triggers optional install ping."""
+        """Persists user decision immediately and dispatches optional install ping asynchronously."""
         self.selected_mode = mode
-        self.telemetry_mgr.send_install_event(mode)
+        if mode == "offline":
+            self.telemetry_mgr.send_install_event("offline")
+        else:
+            self.telemetry_mgr.config.set("preferences", "first_run_completed", True)
+            self.telemetry_mgr.config.set("telemetry", "enabled", mode == "opted_in")
+            threading.Thread(
+                target=self.telemetry_mgr.send_install_event,
+                args=(mode,),
+                daemon=True,
+            ).start()
         self.accept()

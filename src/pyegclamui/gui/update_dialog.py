@@ -11,6 +11,7 @@ Provides 4-stage visual indicators, live progress bars, and streaming monospace 
 
 import re
 import sys
+from collections import deque
 from datetime import datetime
 from typing import Optional, Tuple
 
@@ -126,7 +127,7 @@ class ClamGlobalUpdateDialog(QDialog):
         self.updater = updater or ClamUpdater()
         self.pipeline = pipeline or GlobalUpdatePipeline(self.updater)
         self.worker: Optional[GlobalUpdateWorker] = None
-        self.logs: list[str] = []
+        self.logs: deque[str] = deque(maxlen=1500)
         self.success = False
         self.code_updated = False
 
@@ -256,6 +257,7 @@ class ClamGlobalUpdateDialog(QDialog):
         # Verbose Monospace Terminal Viewer
         self.txt_console = QPlainTextEdit()
         self.txt_console.setReadOnly(True)
+        self.txt_console.setMaximumBlockCount(1500)
         self.txt_console.setStyleSheet(
             "background-color: #0b0e14; color: #38bdf8; "
             "font-family: 'Consolas', 'JetBrains Mono', 'Courier New', monospace; "
@@ -416,9 +418,7 @@ class ClamGlobalUpdateDialog(QDialog):
         if self.worker and self.worker.isRunning():
             self.pipeline.cancel()
             self.worker.quit()
-            if not self.worker.wait(500):
-                self.worker.terminate()
-                self.worker.wait(500)
+            self.worker.wait(2500)
         super().closeEvent(event)
 
 
