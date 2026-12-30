@@ -128,6 +128,7 @@ class ClamGlobalUpdateDialog(QDialog):
         self.pipeline = pipeline or GlobalUpdatePipeline(self.updater)
         self.worker: Optional[GlobalUpdateWorker] = None
         self.logs: deque[str] = deque(maxlen=1500)
+        self._current_stage = 0
         self.success = False
         self.code_updated = False
 
@@ -324,6 +325,7 @@ class ClamGlobalUpdateDialog(QDialog):
 
     def on_stage_changed(self, current: int, total: int, title: str):
         """Updates stage badges visually."""
+        self._current_stage = current
         self.lbl_status.setText(f"[Stage {current}/{total}] {title}")
         for idx, lbl in enumerate(self.stage_badges):
             stage_idx = idx + 1
@@ -342,9 +344,16 @@ class ClamGlobalUpdateDialog(QDialog):
         scrollbar.setValue(scrollbar.maximum())
 
     def on_progress_changed(self, percent: int, stage_hint: str):
-        """Updates progress bar and status hint dynamically."""
+        """Updates progress bar monotonically across the 4 stages."""
         if percent >= 0:
-            self.progress_bar.setValue(percent)
+            if self._current_stage == 3 and stage_hint and "downloading definitions" in stage_hint.lower():
+                # Map Stage 3 freshclam 0..100% into global 55..85% slice
+                mapped = 55 + int((min(100, percent) / 100.0) * 30)
+                self.progress_bar.setValue(max(self.progress_bar.value(), mapped))
+            elif self._current_stage == 3 and stage_hint and "up to date" in stage_hint.lower():
+                self.progress_bar.setValue(max(self.progress_bar.value(), 85))
+            else:
+                self.progress_bar.setValue(max(self.progress_bar.value(), min(100, percent)))
         if stage_hint:
             self.lbl_status.setText(stage_hint)
             self.lbl_detail.setText(f"Stage timestamp: {datetime.now().strftime('%H:%M:%S')}")

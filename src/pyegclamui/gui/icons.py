@@ -26,14 +26,16 @@ class IconFactory:
     _pix_cache: Dict[Tuple[str, str, int, float], QPixmap] = {}
 
     @classmethod
-    def _get_dpr(cls) -> float:
-        """Determines the current screen device pixel ratio for High-DPI rendering."""
+    def _get_dpr(cls, screen=None) -> float:
+        """Determines device pixel ratio for High-DPI rendering (supports multi-monitor screens)."""
         try:
+            if screen is not None:
+                return max(1.0, float(screen.devicePixelRatio()))
             app = QGuiApplication.instance()
             if app:
-                screen = app.primaryScreen()
-                if screen:
-                    return max(1.0, float(screen.devicePixelRatio()))
+                primary = app.primaryScreen()
+                if primary:
+                    return max(1.0, float(primary.devicePixelRatio()))
         except Exception:
             pass
         return 1.0

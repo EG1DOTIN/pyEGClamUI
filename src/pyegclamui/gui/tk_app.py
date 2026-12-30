@@ -663,6 +663,19 @@ class TkinterApp:
         except tk.TclError:
             return
 
+        if getattr(self, "is_scanning", False) and getattr(self, "scan_start_time", 0) > 0:
+            try:
+                elapsed = int(time.time() - self.scan_start_time)
+                elapsed_str = f"{elapsed // 3600:02d}:{(elapsed % 3600) // 60:02d}:{elapsed % 60:02d}"
+                self.lbl_stats.config(
+                    text=(
+                        f"Scanned: {self.scanned_count}  |  "
+                        f"Threats Detected: {self.threats_count}  |  Elapsed: {elapsed_str}"
+                    )
+                )
+            except tk.TclError:
+                return
+
         try:
             self.root.after(50, self._poll_event_queue)
         except tk.TclError:

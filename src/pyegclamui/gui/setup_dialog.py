@@ -110,10 +110,13 @@ class ClamSetupDialog(QDialog):
         auto_title = QLabel("1. Install Official ClamAV Universally (Recommended)")
         auto_title.setFont(QFont("Segoe UI", 13, QFont.Bold))
         auto_title.setStyleSheet("color: #38bdf8;")
-        auto_desc = QLabel(
+        auto_desc_text = (
             "Downloads and installs the official Cisco ClamAV engine into 'C:\\Program Files\\ClamAV', "
             "configures Windows system PATH so other apps can share it, and prepares signature updating."
+            if sys.platform == "win32"
+            else "Detects your operating system package manager and displays or guides ClamAV engine installation."
         )
+        auto_desc = QLabel(auto_desc_text)
         auto_desc.setWordWrap(True)
         auto_desc.setStyleSheet("color: #e0e2e8; font-size: 12px;")
 
@@ -137,8 +140,9 @@ class ClamSetupDialog(QDialog):
 
         locate_title = QLabel("2. I Already Have ClamAV (Locate Directory)")
         locate_title.setFont(QFont("Segoe UI", 13, QFont.Bold))
+        exe_name = "clamscan.exe" if sys.platform == "win32" else "clamscan"
         locate_desc = QLabel(
-            "If ClamAV is already installed or extracted in a custom folder, select the directory containing 'clamscan.exe'."
+            f"If ClamAV is already installed or extracted in a custom folder, select the directory containing '{exe_name}'."
         )
         locate_desc.setWordWrap(True)
         locate_desc.setStyleSheet("color: #e0e2e8; font-size: 12px;")
@@ -219,11 +223,13 @@ class ClamSetupDialog(QDialog):
         layout.addLayout(footer)
 
     def on_verbose_toggled(self, checked: bool):
-        """Shows or hides detailed terminal output view."""
+        """Shows or hides detailed terminal output view without unbounded resizing."""
+        if not hasattr(self, "_base_height"):
+            self._base_height = self.height()
         self.txt_console.setVisible(checked)
         self.btn_copy_log.setVisible(checked)
-        if checked:
-            self.resize(self.width(), self.height() + 120)
+        target_h = self._base_height + 120 if checked else self._base_height
+        self.resize(self.width(), target_h)
 
     def on_copy_log_clicked(self):
         """Copies console buffer to system clipboard with temporary confirmation."""

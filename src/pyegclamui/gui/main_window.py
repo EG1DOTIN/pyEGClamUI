@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
     QCheckBox,
+    QComboBox,
     QDialog,
     QDialogButtonBox,
     QFileDialog,
@@ -54,9 +55,10 @@ from pyegclamui.core.service_manager import ClamDaemonServiceManager
 from pyegclamui.core.telemetry import TelemetryManager, generate_guest_id
 from pyegclamui.core.updater import ClamUpdater
 from pyegclamui.gui.icons import IconFactory
-from pyegclamui.gui.platform_theme import apply_dark_titlebar
+from pyegclamui.gui.platform_theme import apply_dark_titlebar, apply_window_theme
 from pyegclamui.gui.scan_dialog import ScanDialog
 from pyegclamui.gui.setup_dialog import ClamSetupDialog
+from pyegclamui.gui.styles import get_theme_qss
 from pyegclamui.gui.update_dialog import ClamGlobalUpdateDialog
 
 logger = get_logger("gui")
@@ -623,9 +625,9 @@ class MainWindow(QMainWindow):
         ))
 
         cards_layout.addWidget(self._create_scan_card(
-            title="Memory Scan" if sys.platform == "win32" else "Targeted Scan",
-            desc="Detects hidden, active threats currently running in system memory." if sys.platform == "win32" else "Targeted inspection of active services and system memory endpoints.",
-            btn_text="Scan Memory" if sys.platform == "win32" else "Scan System",
+            title="Memory Scan",
+            desc="Scans executable binaries backing active running processes for hidden or injected threats.",
+            btn_text="Scan Memory",
             icon_name="memory_scan",
             callback=self.on_memory_scan_clicked
         ))
@@ -739,6 +741,7 @@ class MainWindow(QMainWindow):
         dlg = ScanDialog(self, ScanType.QUICK_SCAN, targets)
         dlg.exec()
         self.refresh_quarantine_table()
+        self.refresh_status()
 
     def on_full_scan_clicked(self):
         if not self._ensure_engine_ready():
@@ -747,6 +750,7 @@ class MainWindow(QMainWindow):
         dlg = ScanDialog(self, ScanType.FULL_SCAN, targets)
         dlg.exec()
         self.refresh_quarantine_table()
+        self.refresh_status()
 
     def on_custom_scan_clicked(self):
         if not self._ensure_engine_ready():
@@ -756,14 +760,28 @@ class MainWindow(QMainWindow):
             dlg = ScanDialog(self, ScanType.CUSTOM_SCAN, [folder])
             dlg.exec()
             self.refresh_quarantine_table()
+            self.refresh_status()
 
     def on_memory_scan_clicked(self):
         if not self._ensure_engine_ready():
             return
-        temp_dir = os.getenv("TEMP") or tempfile.gettempdir()
-        dlg = ScanDialog(self, ScanType.MEMORY_SCAN, [temp_dir])
+        targets, skipped = self.scanner.get_running_process_targets()
+        if not targets:
+            QMessageBox.information(
+                self,
+                "Memory Scan",
+                "No accessible running process binaries were found to scan. "
+                "Try running with elevated permissions if needed.",
+            )
+            return
+        dlg = ScanDialog(self, ScanType.MEMORY_SCAN, targets)
+        if skipped > 0:
+            dlg.on_status_changed(
+                f"Scanning {len(targets)} active process binaries ({skipped} protected skipped)..."
+            )
         dlg.exec()
         self.refresh_quarantine_table()
+        self.refresh_status()
 
     # --- TAB 3: QUARANTINE ---
     def setup_quarantine_tab(self):
@@ -907,6 +925,9 @@ class MainWindow(QMainWindow):
             self.refresh_quarantine_table()
 
     def on_empty_vault_clicked(self):
+        if not self.quarantine_mgr.list_items():
+            QMessageBox.information(self, "Empty Vault", "Quarantine vault is already empty.")
+            return
         confirm = QMessageBox.question(
             self,
             "Empty Vault",
@@ -967,6 +988,19 @@ class MainWindow(QMainWindow):
         if not AutoStartManager.is_supported():
             self.chk_autostart.setEnabled(False)
         pref_layout.addWidget(self.chk_autostart)
+
+        # Appearance / Theme switcher
+        theme_row = QHBoxLayout()
+        theme_row.addWidget(QLabel("Appearance Theme:"))
+        self.cmb_theme = QComboBox()
+        self.cmb_theme.setAccessibleName("Appearance Theme")
+        self.cmb_theme.addItem("Dark", "dark")
+        self.cmb_theme.addItem("Light", "light")
+        saved_theme = str(self.config.get("preferences", "theme", default="dark")).lower()
+        self.cmb_theme.setCurrentIndex(1 if saved_theme == "light" else 0)
+        theme_row.addWidget(self.cmb_theme)
+        theme_row.addStretch()
+        pref_layout.addLayout(theme_row)
 
         # Action on threat
         action_label = QLabel("Action to take when a threat is detected:")
@@ -1432,6 +1466,8 @@ class MainWindow(QMainWindow):
             self.chk_notifications.setChecked(pref.get("notifications", True))
             self.chk_close_to_tray.setChecked(pref.get("close_to_tray", True))
             self.chk_autostart.setChecked(pref.get("start_with_system", False))
+            if hasattr(self, "cmb_theme"):
+                self.cmb_theme.setCurrentIndex(1 if pref.get("theme", "dark") == "light" else 0)
             self.radio_quarantine.setChecked(True)
 
             self.spin_max_size.setValue(scan.get("max_file_size_mb", 50))
@@ -1484,6 +1520,8 @@ class MainWindow(QMainWindow):
         self.chk_notifications.setChecked(pref.get("notifications", True))
         self.chk_close_to_tray.setChecked(pref.get("close_to_tray", True))
         self.chk_autostart.setChecked(AutoStartManager.is_enabled())
+        if hasattr(self, "cmb_theme"):
+            self.cmb_theme.setCurrentIndex(1 if str(pref.get("theme", "dark")).lower() == "light" else 0)
 
         action_pref = pref.get("action_on_threat", 3)
         if action_pref == 1:
@@ -1581,6 +1619,10 @@ class MainWindow(QMainWindow):
             self.config.set("preferences", "notifications", self.chk_notifications.isChecked())
             self.config.set("preferences", "close_to_tray", self.chk_close_to_tray.isChecked())
             self.config.set("preferences", "action_on_threat", self.radio_group.checkedId())
+            selected_theme = (
+                self.cmb_theme.currentData() if hasattr(self, "cmb_theme") else "dark"
+            ) or "dark"
+            self.config.set("preferences", "theme", selected_theme)
             self.config.set("scan_settings", "max_file_size_mb", self.spin_max_size.value())
             self.config.set("scan_settings", "extract_archives", self.chk_archives.isChecked())
             self.config.set("scan_settings", "max_extract_size_mb", self.spin_max_extract_size.value())
@@ -1659,6 +1701,11 @@ class MainWindow(QMainWindow):
 
         if self.guard:
             self.guard.update_watch_directories(slot1, slot2)
+
+        app = QApplication.instance()
+        if app:
+            app.setStyleSheet(get_theme_qss(selected_theme))
+        apply_window_theme(self, theme=selected_theme)
 
         if self.tray and hasattr(self.tray, "set_protection_state"):
             self.tray.set_protection_state(self.guard.is_active)

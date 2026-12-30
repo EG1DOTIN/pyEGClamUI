@@ -154,10 +154,12 @@ def main() -> int:
     try:
         from PySide6.QtCore import Qt
         from PySide6.QtGui import QIcon
+        from PySide6.QtNetwork import QLocalServer, QLocalSocket
         from PySide6.QtWidgets import QApplication
 
+        from pyegclamui.core.config import Config
         from pyegclamui.gui.main_window import MainWindow
-        from pyegclamui.gui.styles import DARK_THEME_QSS
+        from pyegclamui.gui.styles import get_theme_qss
         from pyegclamui.gui.tray import SystemTrayManager
     except ImportError as e:
         logger.warning(
@@ -200,13 +202,31 @@ def main() -> int:
     app.setOrganizationName("EG1")
     app.setQuitOnLastWindowClosed(False)
 
+    # Single-instance guard (skip in headless offscreen test mode)
+    ipc_server_name = "pyegclamui-single-instance"
+    ipc_server = None
+    if os.getenv("QT_QPA_PLATFORM") != "offscreen":
+        probe = QLocalSocket()
+        probe.connectToServer(ipc_server_name)
+        if probe.waitForConnected(200):
+            probe.write(b"SHOW\n")
+            probe.flush()
+            probe.waitForBytesWritten(200)
+            probe.disconnectFromServer()
+            logger.info("Existing pyEGClamUI instance detected; signaled window focus.")
+            return 0
+        QLocalServer.removeServer(ipc_server_name)
+        ipc_server = QLocalServer(app)
+        ipc_server.listen(ipc_server_name)
+
     # Set Application Icon
     icon_path = AppPaths.get_app_icon_path()
     if icon_path.exists():
         app.setWindowIcon(QIcon(str(icon_path)))
 
-    # Apply global modern dark theme
-    app.setStyleSheet(DARK_THEME_QSS)
+    # Apply configured theme stylesheet (dark or light)
+    active_theme = Config.get_instance().get("preferences", "theme", default="dark")
+    app.setStyleSheet(get_theme_qss(active_theme))
 
     window = MainWindow()
 
@@ -214,6 +234,17 @@ def main() -> int:
         window.showNormal()
         window.raise_()
         window.activateWindow()
+
+    if ipc_server is not None:
+        def _on_ipc_connection():
+            conn = ipc_server.nextPendingConnection()
+            if conn:
+                conn.waitForReadyRead(200)
+                conn.close()
+                conn.deleteLater()
+                show_dashboard()
+
+        ipc_server.newConnection.connect(_on_ipc_connection)
 
     # Initialize System Tray
     tray = SystemTrayManager(

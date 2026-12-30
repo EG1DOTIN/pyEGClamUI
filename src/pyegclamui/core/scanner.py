@@ -83,7 +83,10 @@ class ClamScanner:
                     if part.fstype and not mount.startswith(("\\\\", "//")):
                         drives.append(mount)
                 else:
-                    if mount in ["/", "/home"] or mount.startswith("/media/") or mount.startswith("/Volumes/"):
+                    if (
+                        mount in ["/", "/home"]
+                        or mount.startswith(("/media/", "/run/media/", "/mnt/", "/Volumes/"))
+                    ):
                         if Path(mount).is_dir():
                             drives.append(mount)
         except Exception:
@@ -109,6 +112,43 @@ class ClamScanner:
                 home / ".local" / "bin",
             ])
         return [str(p.resolve()) for p in candidates if p and p.exists() and p.is_dir()]
+
+    def get_running_process_targets(self) -> tuple[List[str], int]:
+        """
+        Enumerates unique executable binaries backing active running processes
+        via psutil (and readable /proc/<pid>/exe links on Linux).
+        Returns: (unique_accessible_paths, skipped_unreadable_processes)
+        """
+        seen: set[str] = set()
+        targets: List[str] = []
+        skipped = 0
+
+        try:
+            for proc in psutil.process_iter(["pid", "exe"]):
+                try:
+                    exe_path = proc.info.get("exe")
+                    if not exe_path:
+                        skipped += 1
+                        continue
+                    p = Path(exe_path)
+                    # Strip Linux "(deleted)" suffix if binary was replaced while running
+                    if str(p).endswith(" (deleted)"):
+                        skipped += 1
+                        continue
+                    resolved = str(p.resolve())
+                    if resolved in seen:
+                        continue
+                    if p.is_file() and os.access(resolved, os.R_OK):
+                        seen.add(resolved)
+                        targets.append(resolved)
+                    else:
+                        skipped += 1
+                except (psutil.AccessDenied, psutil.NoSuchProcess, psutil.ZombieProcess, OSError):
+                    skipped += 1
+        except Exception as e:
+            logger.warning("Failed to enumerate running processes: %s", e)
+
+        return targets, skipped
 
     def build_clamscan_args(self, targets: List[str]) -> List[str]:
         """Builds safe, discrete argument array for clamscan process execution."""
@@ -629,6 +669,7 @@ def cli_main() -> None:
     parser.add_argument("paths", nargs="*", default=["."], help="Files or directories to scan (default: current dir)")
     parser.add_argument("-q", "--quick", action="store_true", help="Perform quick scan on system risk directories")
     parser.add_argument("-f", "--full", action="store_true", help="Perform full scan on all available disk drives")
+    parser.add_argument("-m", "--memory", action="store_true", help="Scan active running process binaries")
     parser.add_argument("-a", "--action", type=int, choices=[1, 2, 3], help="Action: 1=Report, 2=Trash/Delete, 3=Quarantine")
     args = parser.parse_args()
 
@@ -642,6 +683,11 @@ def cli_main() -> None:
     elif args.full:
         targets = scanner.get_system_drives()
         scan_type = ScanType.FULL_SCAN
+    elif args.memory:
+        targets, skipped = scanner.get_running_process_targets()
+        scan_type = ScanType.MEMORY_SCAN
+        if skipped:
+            print(f"Note: Skipped {skipped} protected or unreadable process(es).")
     else:
         targets = [str(Path(p).resolve()) for p in args.paths]
         scan_type = ScanType.CUSTOM_SCAN

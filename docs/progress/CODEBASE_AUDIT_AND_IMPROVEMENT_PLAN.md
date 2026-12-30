@@ -1,8 +1,8 @@
 # Codebase Audit & Phased Improvement Plan
 
 > [!IMPORTANT]
-> **Audit Status:** Complete — **Zero code changes made.**
-> This document awaits review and approval before any implementation begins.
+> **Implementation Status:** All phases (**Phase 0 → Phase 4**) implemented and committed on branch `fix/audit-hardening-and-enhancements`.
+> Approved decisions applied: **real process memory scanning** (`psutil`), **`LIGHT_THEME_QSS` + theme switcher**, and **ClamAV Windows `1.5.5`** pin with SHA-256 + Authenticode verification.
 
 ---
 
