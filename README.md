@@ -127,6 +127,69 @@ pip install -e .
 
 ---
 
+## Clean Uninstallation & One-Liners
+
+Every installation method supports clean removal—you can either choose what to keep interactively (`--uninstall`) or purge everything silently (`--uninstall --purge-all` / `-y`).
+
+### 🪟 Windows Uninstall Options
+
+* **Standalone Setup Wizard**: Open **Settings → Apps → Installed apps → pyEGClamUI → Uninstall** (stops/removes the `clamd` service, autostart entry, logs, and shortcuts automatically).
+* **PowerShell 1-Liner (Interactive)**:
+  ```powershell
+  powershell -ExecutionPolicy Bypass -Command "Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/EG1DOTIN/pyEGClamUI/main/setup/windows/install.ps1' -OutFile uninstall.ps1; .\uninstall.ps1 -Uninstall; Remove-Item uninstall.ps1"
+  ```
+* **PowerShell 1-Liner (Complete Silent Purge)**:
+  ```powershell
+  powershell -ExecutionPolicy Bypass -Command "Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/EG1DOTIN/pyEGClamUI/main/setup/windows/install.ps1' -OutFile uninstall.ps1; .\uninstall.ps1 -Uninstall -PurgeAll; Remove-Item uninstall.ps1"
+  ```
+
+### 🐧 Linux & 🍎 macOS Uninstall One-Liners
+
+* **Interactive** (asks before deleting settings, logs, quarantine vault, `.venv`, or `clamd` service):
+  ```bash
+  curl -sSL https://raw.githubusercontent.com/EG1DOTIN/pyEGClamUI/main/setup/install.sh | bash -s -- --uninstall
+  ```
+* **Complete Silent Purge** (removes shortcuts, autostart, config, data, logs, quarantine, and `.venv`):
+  ```bash
+  curl -sSL https://raw.githubusercontent.com/EG1DOTIN/pyEGClamUI/main/setup/install.sh | bash -s -- --uninstall --purge-all
+  ```
+
+### 💻 From Cloned Repository
+
+```bash
+# Interactive removal (safe default — asks before deleting user data or quarantine)
+python setup/setup.py --uninstall
+
+# Complete silent purge (removes everything without prompting)
+python setup/setup.py --uninstall --purge-all   # or: python setup/setup.py --uninstall -y
+```
+
+### 📦 Manual `pip` Uninstall
+
+```bash
+pip uninstall pyegclamui
+```
+
+> [!WARNING]
+> Running `--uninstall --purge-all` permanently deletes your **quarantined threat samples** as well as settings and logs:
+> * **Linux**: `~/.config/pyegclamui/`, `~/.local/share/pyegclamui/`, `~/.local/state/pyegclamui/`
+> * **macOS**: `~/Library/Application Support/pyEGClamUI/`, `~/Library/Logs/pyEGClamUI/`
+> * **Windows**: `%APPDATA%\pyEGClamUI\`, `%LOCALAPPDATA%\pyEGClamUI\`
+
+### Optional: Uninstall Underlying ClamAV Engine
+
+`pyEGClamUI`'s uninstaller leaves the system ClamAV engine intact unless you remove it separately:
+
+| Platform | Command |
+| :--- | :--- |
+| **Windows (`winget`)** | `winget uninstall Cisco.ClamAV` |
+| **Linux (Debian / Ubuntu)** | `sudo apt purge -y clamav clamav-daemon clamav-freshclam` |
+| **Linux (Fedora / RHEL)** | `sudo dnf remove -y clamav clamd clamav-update` |
+| **Linux (Arch)** | `sudo pacman -Rns clamav` |
+| **macOS (Homebrew)** | `brew uninstall clamav` |
+
+---
+
 ## Usage
 
 ### Launch GUI

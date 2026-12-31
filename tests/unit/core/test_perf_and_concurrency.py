@@ -71,7 +71,7 @@ def test_debounced_handler_bounds_pending_files():
 
 
 def test_no_qthread_terminate_in_src():
-    root = Path(__file__).resolve().parent.parent / "src" / "pyegclamui"
+    root = Path(__file__).resolve().parents[3] / "src" / "pyegclamui"
     hits = [
         str(p)
         for p in root.rglob("*.py")

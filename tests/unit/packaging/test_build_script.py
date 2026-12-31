@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 # Ensure scripts directory can be imported
-REPO_ROOT = Path(__file__).resolve().parent.parent
+REPO_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
 import build

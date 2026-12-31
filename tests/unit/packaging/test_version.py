@@ -22,7 +22,7 @@ def test_version_format():
 
 def test_version_dynamic_in_pyproject_toml():
     """Ensures pyproject.toml is configured for dynamic versioning mapped to pyegclamui.__version__."""
-    project_root = Path(__file__).resolve().parent.parent
+    project_root = Path(__file__).resolve().parents[3]
     pyproject_path = project_root / "pyproject.toml"
     assert pyproject_path.exists(), "pyproject.toml not found at project root"
 
@@ -50,7 +50,7 @@ def test_version_ssot_synchronization():
     """Verifies packaging scripts and metadata resolve identical version from SSOT."""
     import importlib.util
 
-    project_root = Path(__file__).resolve().parent.parent
+    project_root = Path(__file__).resolve().parents[3]
     ssot_ver = pyegclamui.__version__
 
     # Verify scripts/package_windows_installer.py reads identical version

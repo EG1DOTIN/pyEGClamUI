@@ -53,6 +53,11 @@ gui = [
 ]
 dev = [
     "pytest>=7.0.0",
+    "pytest-cov>=4.0.0",
+]
+visual = [
+    "pytest-qt>=4.4.0",
+    "pillow>=10.0.0",
 ]
 
 [project.scripts]
@@ -82,5 +87,12 @@ version = {attr = "pyegclamui.__version__"}
 pyegclamui = ["assets/**/*", "assets/*"]
 
 [tool.pytest.ini_options]
-pythonpath = ["src"]
+pythonpath = ["src", "."]
 testpaths = ["tests"]
+markers = [
+    "unit: fast pure-backend unit and edge-case tests",
+    "ui: headless Qt6 and Tkinter widget interaction tests",
+    "integration: cross-module and loopback mock-daemon tests",
+    "visual: real rendered UI tests with ffmpeg retain-on-failure MP4 recording",
+    "slow: tests that spawn real subprocesses or take >1s",
+]

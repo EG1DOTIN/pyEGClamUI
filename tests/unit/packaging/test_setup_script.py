@@ -14,7 +14,7 @@ except ImportError:
     pytest = None
 
 # Ensure project root is in sys.path
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(PROJECT_ROOT / "setup"))
 
 from setup import (

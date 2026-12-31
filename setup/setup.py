@@ -1599,9 +1599,11 @@ def get_app_directories() -> dict:
     else:
         config_base = os.getenv("XDG_CONFIG_HOME", str(Path.home() / ".config"))
         data_base = os.getenv("XDG_DATA_HOME", str(Path.home() / ".local" / "share"))
+        state_base = os.getenv("XDG_STATE_HOME", str(Path.home() / ".local" / "state"))
         dirs["config"] = Path(config_base) / "pyegclamui"
         dirs["data"] = Path(data_base) / "pyegclamui"
-        dirs["logs"] = Path(data_base) / "pyegclamui" / "logs"
+        dirs["logs"] = Path(state_base) / "pyegclamui" / "logs"
+        dirs["state"] = Path(state_base) / "pyegclamui"
         dirs["quarantine"] = Path(data_base) / "pyegclamui" / "quarantine"
     return dirs
 
@@ -1656,9 +1658,15 @@ def run_uninstall(
     app_dirs = get_app_directories()
     config_dir = app_dirs["config"]
     data_dir = app_dirs["data"]
+    logs_dir = app_dirs["logs"]
+    state_dir = app_dirs.get("state")
     quarantine_dir = app_dirs["quarantine"]
 
-    has_data = config_dir.is_dir() or data_dir.is_dir()
+    purge_targets = [config_dir, data_dir, logs_dir]
+    if state_dir:
+        purge_targets.append(state_dir)
+
+    has_data = any(d.is_dir() for d in purge_targets)
     if has_data:
         q_count = 0
         if quarantine_dir.is_dir():
@@ -1672,7 +1680,7 @@ def run_uninstall(
             print(f"  {Colors.YELLOW}⚠️  CAUTION: Found {q_count} quarantined threat sample(s) in {quarantine_dir}. Purging will permanently delete them!{Colors.RESET}")
 
         if prompt_user("Do you wish to delete all user settings, scan logs, and quarantined threats?", default=False, purge_all=purge_all):
-            for d in [config_dir, data_dir]:
+            for d in dict.fromkeys(purge_targets):
                 if d.is_dir():
                     shutil.rmtree(d, ignore_errors=True)
                     logger.ok(f"Purged directory: {d}")

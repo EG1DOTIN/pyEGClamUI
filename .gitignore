@@ -46,6 +46,7 @@ Logs/
 .pytest_cache/
 .coverage
 htmlcov/
+tests/artifacts/
 
 # OS-specific
 Thumbs.db

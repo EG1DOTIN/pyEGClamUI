@@ -60,12 +60,14 @@ jobs:
         run: |
           choco install innosetup --no-progress
 
-      - name: Install Linux system dependencies (Qt runtime & Tkinter)
+      - name: Install Linux system dependencies (Qt runtime, Tkinter, Xvfb & ffmpeg)
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             python3-tk \
+            xvfb \
+            ffmpeg \
             libgl1 \
             libglx-mesa0 \
             libegl1 \
@@ -85,11 +87,27 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt pytest pyinstaller pillow
 
-      - name: Run unit test suite & verify checks
+      - name: Run non-visual test suite (unit, UI, integration)
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
-          pytest -s -vv --durations=10 tests/
+          pytest -s -vv --durations=10 -m "not visual" tests/
+
+      - name: Run visual UI tests with ffmpeg retain-on-failure (Linux Xvfb)
+        if: runner.os == 'Linux'
+        env:
+          PYEGCLAMUI_VISUAL: "1"
+        run: |
+          xvfb-run -a -s "-screen 0 1280x800x24" pytest -vv -m visual tests/visual/
+
+      - name: Upload visual failure recordings (if any)
+        if: failure() && runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-failure-videos-linux
+          path: tests/artifacts/videos/*.mp4
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Build Windows Inno Setup Installer & Portable Bundle
         if: runner.os == 'Windows'
