@@ -87,11 +87,11 @@ flowchart LR
 
 ## 6. Related Documentation & Tests
 
-* **Audit Checklist**: [`progress/CODEBASE_AUDIT_AND_IMPROVEMENT_PLAN.md`](progress/CODEBASE_AUDIT_AND_IMPROVEMENT_PLAN.md)
+* **Consolidated Release Notes & Audit Rollup**: [`progress/release-3.3.0-notes.md`](progress/release-3.3.0-notes.md)
 * **Security Model**: [`SECURITY_MODEL.md`](SECURITY_MODEL.md)
 * **Scanner Architecture**: [`SCANNER_ENGINE.md`](SCANNER_ENGINE.md)
 * **GUI Design System**: [`GUI_DESIGN_SYSTEM.md`](GUI_DESIGN_SYSTEM.md)
 * **New Regression Tests**:
-  * [`../tests/test_phase1_security_and_bugs.py`](../tests/test_phase1_security_and_bugs.py)
-  * [`../tests/test_phase2_perf_and_concurrency.py`](../tests/test_phase2_perf_and_concurrency.py)
-  * [`../tests/test_phase4_ux_and_features.py`](../tests/test_phase4_ux_and_features.py)
+  * [`../tests/unit/core/test_security_and_bugs.py`](../tests/unit/core/test_security_and_bugs.py)
+  * [`../tests/unit/core/test_perf_and_concurrency.py`](../tests/unit/core/test_perf_and_concurrency.py)
+  * [`../tests/ui/qt/test_ux_and_features.py`](../tests/ui/qt/test_ux_and_features.py)
