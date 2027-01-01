@@ -254,6 +254,7 @@ class ScanDialog(QDialog):
             bool(report.summary_text and (report.summary_text.startswith("Error") or report.summary_text.startswith("Failed")))
             or (report.errors_count > 0 and report.scanned_files == 0 and report.threats_found == 0)
         )
+        is_partial_warning = bool(report.summary_text and report.summary_text.startswith("Warning:"))
         if report.cancelled:
             self.title_label.setText("Scan Cancelled")
             self.title_label.setStyleSheet("color: #eab308;")
@@ -269,6 +270,10 @@ class ScanDialog(QDialog):
         elif report.threats_found > 0:
             self.title_label.setText(f"Scan Finished - {report.threats_found} Threat(s) Found!")
             self.title_label.setStyleSheet("color: #ef4444;")
+        elif is_partial_warning:
+            self.title_label.setText("Scan Finished with Warnings")
+            self.title_label.setStyleSheet("color: #eab308;")
+            self.current_file_label.setText(report.summary_text)
         else:
             self.title_label.setText("Scan Finished - No Threats Detected")
             self.title_label.setStyleSheet("color: #22c55e;")

@@ -88,6 +88,8 @@ Run in your terminal:
 ```bash
 curl -sSL https://raw.githubusercontent.com/EG1DOTIN/pyEGClamUI/main/setup/install.sh | bash
 ```
+> [!NOTE]
+> When running the script locally from a cloned folder, run **`bash setup/install.sh`** (do **not** pipe `./setup/install.sh | bash`).
 
 ### 💻 From Cloned Repository
 ```bash

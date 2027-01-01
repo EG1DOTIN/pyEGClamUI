@@ -449,6 +449,86 @@ def test_tkinter_app_scan_error_report():
         assert "Scan Error" in mock_err.call_args[0][0]
 
 
+def test_tkinter_app_scan_partial_warning_report():
+    """Validates that partial exit-code-2 warnings show warning dialog and log details."""
+    mock_root = MagicMock()
+    app, _, _, _, _ = _create_test_app(mock_root)
+
+    warn_report = ScanReport("Quick Scan")
+    warn_report.scanned_files = 12
+    warn_report.threats_found = 0
+    warn_report.errors_count = 1
+    warn_report.errors_list = [
+        {"path": "/tmp/secret", "error": "Can't open directory"}
+    ]
+    warn_report.summary_text = (
+        "Warning: Scan completed with unreadable or skipped items (Can't open directory)"
+    )
+    app.event_queue.put(("scan_done", warn_report))
+
+    with (
+        patch.object(app, "_show_warning") as mock_warn,
+        patch.object(app, "_show_error") as mock_err,
+        patch.object(app, "_show_info") as mock_info,
+        patch.object(app, "_log_msg") as mock_log,
+    ):
+        app._poll_event_queue()
+        assert app.is_scanning is False
+        mock_warn.assert_called_once()
+        mock_err.assert_not_called()
+        mock_info.assert_not_called()
+        assert "Warnings" in mock_warn.call_args[0][0]
+        assert any("[!] /tmp/secret: Can't open directory" in c.args[0] for c in mock_log.call_args_list)
+
+
+def test_tkinter_app_partial_warning_windows_hint(monkeypatch):
+    """Validates partial warning dialog uses OS-appropriate wording on Windows."""
+    mock_root = MagicMock()
+    app, _, _, _, _ = _create_test_app(mock_root)
+
+    warn_report = ScanReport("Quick Scan")
+    warn_report.scanned_files = 5
+    warn_report.threats_found = 0
+    warn_report.errors_count = 1
+    warn_report.summary_text = (
+        "Warning: Scan completed with unreadable or skipped items (Access is denied)"
+    )
+    app.event_queue.put(("scan_done", warn_report))
+    monkeypatch.setattr("sys.platform", "win32")
+
+    with patch.object(app, "_show_warning") as mock_warn:
+        app._poll_event_queue()
+        mock_warn.assert_called_once()
+        body = mock_warn.call_args[0][1]
+        assert "locked or protected system files" in body
+        assert "/tmp" not in body
+
+
+def test_tkinter_app_partial_warning_caps_logged_items():
+    """Validates warning log display caps at 25 entries and summarizes remainder."""
+    mock_root = MagicMock()
+    app, _, _, _, _ = _create_test_app(mock_root)
+
+    warn_report = ScanReport("Quick Scan")
+    warn_report.scanned_files = 100
+    warn_report.threats_found = 0
+    warn_report.errors_count = 30
+    warn_report.errors_list = [
+        {"path": f"/tmp/item_{i}", "error": "Permission denied"} for i in range(30)
+    ]
+    warn_report.summary_text = (
+        "Warning: Scan completed with unreadable or skipped items (Permission denied)"
+    )
+    app.event_queue.put(("scan_done", warn_report))
+
+    with patch.object(app, "_show_warning"), patch.object(app, "_log_msg") as mock_log:
+        app._poll_event_queue()
+        logged = [c.args[0] for c in mock_log.call_args_list]
+        item_lines = [line for line in logged if line.startswith("[!] /tmp/item_")]
+        assert len(item_lines) == 25
+        assert any("... and 5 more warning(s)" in line for line in logged)
+
+
 def test_tkinter_app_launch_scan_missing_signatures():
     """Regression test: missing signatures switches to tab_maintenance and calls _start_signature_update."""
     mock_root = MagicMock()

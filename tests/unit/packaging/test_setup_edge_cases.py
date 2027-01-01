@@ -273,6 +273,38 @@ def test_clamav_provisioner_low_spec_selection_and_fallback():
         assert "clamav" in flat
 
 
+def test_install_sh_syntax_and_sync():
+    """Validates setup/install.sh and linux/macos copies pass bash -n and stay in sync."""
+    import shutil
+    import subprocess
+    import pytest
+
+    bash = shutil.which("bash")
+    if not bash:
+        pytest.skip("bash not available on this platform")
+
+    install_root = PROJECT_ROOT / "setup" / "install.sh"
+    install_linux = PROJECT_ROOT / "setup" / "linux" / "install.sh"
+    install_macos = PROJECT_ROOT / "setup" / "macos" / "install.sh"
+
+    root_text = install_root.read_text(encoding="utf-8")
+    assert root_text == install_linux.read_text(encoding="utf-8")
+    assert root_text == install_macos.read_text(encoding="utf-8")
+    for script in (install_root, install_linux, install_macos):
+        res = subprocess.run([bash, "-n", str(script)], capture_output=True, text=True, check=False)
+        assert res.returncode == 0, f"bash -n failed for {script}: {res.stderr}"
+
+
+def test_windows_ps1_scripts_sync():
+    """Validates root PowerShell setup scripts stay identical to setup/windows/ copies."""
+    for name in ("install.ps1", "install_clamav.ps1", "setup_clamd_service.ps1"):
+        root_script = PROJECT_ROOT / "setup" / name
+        win_script = PROJECT_ROOT / "setup" / "windows" / name
+        assert root_script.read_text(encoding="utf-8") == win_script.read_text(encoding="utf-8"), (
+            f"{root_script} and {win_script} are out of sync"
+        )
+
+
 if __name__ == "__main__":
     print("\n=== Running test_setup_edge_cases.py test suite ===")
     test_system_detector_executable_discovery()

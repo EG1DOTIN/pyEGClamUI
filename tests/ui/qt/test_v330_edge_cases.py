@@ -618,6 +618,24 @@ def test_scan_dialog_reject_stops_worker(qapp):
     mock_stop.assert_called_once()
 
 
+def test_scan_dialog_partial_warning_display(qapp):
+    from pyegclamui.core.scanner import ScanReport
+
+    dlg = ScanDialog(None, "Quick Scan", ["/tmp"], auto_start=False)
+    report = ScanReport(scan_type="Quick Scan")
+    report.scanned_files = 12
+    report.errors_count = 1
+    report.summary_text = (
+        "Warning: Scan completed with unreadable or skipped items (Permission denied)"
+    )
+
+    dlg.on_scan_completed(report)
+    assert dlg.title_label.text() == "Scan Finished with Warnings"
+    assert "Failed" not in dlg.title_label.text()
+    assert dlg.current_file_label.text() == report.summary_text
+    dlg.close()
+
+
 def test_issue_dialog_closed_flag_prevents_emit_crash(qapp):
     dlg = IssueDialog()
     dlg.close()

@@ -50,39 +50,46 @@ fi
 
 cd "$PROJECT_ROOT"
 
-# 2. Verify Python 3.9+
-PYTHON_BIN=""
-for cmd in python3 python; do
-    if command -v "$cmd" &>/dev/null; then
-        VER=$("$cmd" -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')" 2>/dev/null || true)
-        MAJOR=$(echo "$VER" | cut -d. -f1)
-        MINOR=$(echo "$VER" | cut -d. -f2)
-        if [ "$MAJOR" -eq 3 ] && [ "$MINOR" -ge 9 ]; then
-            PYTHON_BIN="$cmd"
-            break
+# 2. Verify Python 3.9+ (check versioned binaries first so newer side-by-side installs work)
+find_supported_python() {
+    for cmd in python3.13 python3.12 python3.11 python3.10 python3.9 python3 python \
+        /opt/homebrew/bin/python3 /usr/local/bin/python3; do
+        if command -v "$cmd" &>/dev/null; then
+            VER=$("$cmd" -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')" 2>/dev/null || true)
+            MAJOR=$(echo "$VER" | cut -d. -f1)
+            MINOR=$(echo "$VER" | cut -d. -f2)
+            if [ "$MAJOR" = "3" ]; then
+                case "$MINOR" in
+                    ''|*[!0-9]*) continue ;;
+                esac
+                if [ "$MINOR" -ge 9 ]; then
+                    echo "$cmd"
+                    return 0
+                fi
+            fi
         fi
-    fi
-done
+    done
+    return 1
+}
+
+PYTHON_BIN="$(find_supported_python || true)"
 
 if [ -z "$PYTHON_BIN" ]; then
-    echo -e "${YELLOW}[!] Python 3.9+ was not detected.${RESET}"
+    FOUND_VER="$(python3 --version 2>/dev/null || python --version 2>/dev/null || echo 'none')"
+    echo -e "${YELLOW}[!] Python 3.9+ was not detected (found: ${FOUND_VER}).${RESET}"
     if command -v apt-get &>/dev/null; then
         echo -e "${CYAN}[*] Installing Python3, venv, and build tools via apt (requires sudo)...${RESET}"
         sudo apt-get update && sudo apt-get install -y python3 python3-venv python3-pip python3-dev build-essential
-        PYTHON_BIN="python3"
     elif command -v dnf &>/dev/null; then
         echo -e "${CYAN}[*] Installing Python3 via dnf...${RESET}"
         sudo dnf install -y python3 python3-pip python3-devel gcc
-        PYTHON_BIN="python3"
     elif command -v pacman &>/dev/null; then
         echo -e "${CYAN}[*] Installing Python3 via pacman...${RESET}"
         sudo pacman -S --noconfirm python python-pip base-devel
-        PYTHON_BIN="python3"
     elif [[ "$OSTYPE" == "darwin"* ]]; then
         if command -v brew &>/dev/null; then
             echo -e "${CYAN}[*] Installing Python3 via Homebrew...${RESET}"
             brew install python
-            PYTHON_BIN="python3"
         else
             echo -e "${RED}[X] Python 3.9+ or Homebrew is required on macOS.${RESET}"
             echo -e "${CYAN}[*] Please install Python from https://www.python.org or install Homebrew via https://brew.sh${RESET}"
@@ -91,9 +98,21 @@ if [ -z "$PYTHON_BIN" ]; then
     elif command -v brew &>/dev/null; then
         echo -e "${CYAN}[*] Installing Python3 via Homebrew...${RESET}"
         brew install python
-        PYTHON_BIN="python3"
-    else
-        echo -e "${RED}[X] Please install Python 3.9 or higher before running setup.${RESET}"
+    fi
+
+    # Re-verify after package manager install (older distros like Ubuntu 18.04 stay on 3.6)
+    PYTHON_BIN="$(find_supported_python || true)"
+    if [ -z "$PYTHON_BIN" ]; then
+        FINAL_VER="$(python3 --version 2>/dev/null || python --version 2>/dev/null || echo 'none')"
+        echo -e "${RED}[X] Python 3.9 or higher is required, but your OS only provides: ${FINAL_VER}.${RESET}"
+        echo -e "${YELLOW}[*] Aborting before installing ClamAV or GUI libraries.${RESET}"
+        if command -v apt-get &>/dev/null; then
+            echo -e "${CYAN}    On older Ubuntu (18.04 / 20.04), install Python 3.10+ first:${RESET}"
+            echo -e "      sudo apt-get install -y software-properties-common"
+            echo -e "      sudo add-apt-repository -y ppa:deadsnakes/ppa && sudo apt-get update"
+            echo -e "      sudo apt-get install -y python3.10 python3.10-venv python3.10-dev"
+            echo -e "    Or upgrade to Ubuntu 22.04 / 24.04 LTS, then re-run: bash setup/install.sh"
+        fi
         exit 1
     fi
 fi
@@ -101,10 +120,17 @@ fi
 # Linux-Specific Verification: ensure python3-venv, build tools, and Qt6 GUI libraries are present
 if [[ "$OSTYPE" == "linux"* ]]; then
     if command -v apt-get &>/dev/null; then
+        PY_MINOR_VER="$("$PYTHON_BIN" -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")' 2>/dev/null || echo "")"
         # Check if venv and ensurepip work
         if ! "$PYTHON_BIN" -c "import venv, ensurepip" &>/dev/null; then
-            echo -e "${YELLOW}[!] Installing required python3-venv and build tools via apt (requires sudo)...${RESET}"
-            sudo apt-get update && sudo apt-get install -y python3-venv python3-pip python3-dev build-essential
+            echo -e "${YELLOW}[!] Installing required venv and build tools via apt (requires sudo)...${RESET}"
+            sudo apt-get update
+            if [ -n "$PY_MINOR_VER" ]; then
+                sudo apt-get install -y "python${PY_MINOR_VER}-venv" python3-pip "python${PY_MINOR_VER}-dev" build-essential \
+                    || sudo apt-get install -y python3-venv python3-pip python3-dev build-essential
+            else
+                sudo apt-get install -y python3-venv python3-pip python3-dev build-essential
+            fi
         fi
 
         # Check Qt6 runtime shared libraries
@@ -121,8 +147,14 @@ if [[ "$OSTYPE" == "linux"* ]]; then
 
         # Check Tkinter availability for pyEGClamUI Lite GUI (especially on 32-bit or low-RAM systems)
         if ! "$PYTHON_BIN" -c "import tkinter" &>/dev/null; then
-            echo -e "${CYAN}[*] Installing python3-tk for pyEGClamUI Lite GUI...${RESET}"
-            sudo apt-get install -y python3-tk || echo -e "${YELLOW}[!] Warning: python3-tk could not be auto-installed.${RESET}"
+            echo -e "${CYAN}[*] Installing Tkinter for pyEGClamUI Lite GUI...${RESET}"
+            if [ -n "$PY_MINOR_VER" ]; then
+                sudo apt-get install -y "python${PY_MINOR_VER}-tk" \
+                    || sudo apt-get install -y python3-tk \
+                    || echo -e "${YELLOW}[!] Warning: python3-tk could not be auto-installed.${RESET}"
+            else
+                sudo apt-get install -y python3-tk || echo -e "${YELLOW}[!] Warning: python3-tk could not be auto-installed.${RESET}"
+            fi
         fi
 
         # Check for 32-bit architecture (antiX / Debian i386/i686)
@@ -170,6 +202,14 @@ if [[ "$OSTYPE" == "linux"* ]]; then
             sudo pacman -S --noconfirm --needed clamav || true
         fi
     fi
+elif [[ "$OSTYPE" == "darwin"* ]]; then
+    # macOS: auto-install ClamAV via Homebrew if missing (after Python 3.9+ verified)
+    if ! command -v clamscan &>/dev/null && [ ! -x /opt/homebrew/bin/clamscan ] && [ ! -x /usr/local/bin/clamscan ]; then
+        if command -v brew &>/dev/null; then
+            echo -e "${CYAN}[*] Installing ClamAV antivirus engine via Homebrew...${RESET}"
+            brew install clamav || echo -e "${YELLOW}[!] Warning: ClamAV could not be auto-installed via Homebrew.${RESET}"
+        fi
+    fi
 fi
 
 echo -e "${GREEN}[+] Python environment verified: $($PYTHON_BIN --version)${RESET}"
@@ -198,10 +238,18 @@ if [ -d "$HOME/.local/bin" ]; then
         echo -e "${GREEN}[+] Installed system-wide CLI commands in /usr/local/bin${RESET}"
     fi
 
-    # Ensure ~/.local/bin is in PATH for user
+    # Ensure ~/.local/bin is in PATH for user shell profiles (Linux + macOS)
     if [[ ":$PATH:" != *":$HOME/.local/bin:"* ]]; then
-        if [ -f "$HOME/.bashrc" ] && ! grep -q 'HOME/.local/bin' "$HOME/.bashrc"; then
-            echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$HOME/.bashrc"
+        if [[ "$OSTYPE" == "darwin"* ]]; then
+            for profile in "$HOME/.zshrc" "$HOME/.bash_profile" "$HOME/.bashrc"; do
+                if [ -f "$profile" ] && ! grep -q 'HOME/.local/bin' "$profile"; then
+                    echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$profile"
+                fi
+            done
+        else
+            if [ -f "$HOME/.bashrc" ] && ! grep -q 'HOME/.local/bin' "$HOME/.bashrc"; then
+                echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$HOME/.bashrc"
+            fi
         fi
     fi
 fi

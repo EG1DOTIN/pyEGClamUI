@@ -74,38 +74,76 @@ if ($ScriptDir -and (Test-Path "$ScriptDir\setup.py") -and (Test-Path "$ScriptDi
 
 Set-Location $ProjectRoot
 
-# 2. Check for Python 3.9+
-$PythonCmd = $null
-$PythonArgs = @()
-if (Get-Command python -ErrorAction SilentlyContinue) {
-    $PyVer = python -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')" 2>$null
-    if ($PyVer -and ([version]$PyVer -ge [version]"3.9")) {
-        $PythonCmd = "python"
+# 2. Check for Python 3.9+ (handles MS Store stub and side-by-side installs)
+function Find-SupportedPython {
+    # 2a. Check python on PATH (ignore non-executable / MS Store stubs)
+    if (Get-Command python -ErrorAction SilentlyContinue) {
+        try {
+            $PyVer = (& python -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')" 2>$null | Out-String).Trim()
+            if ($LASTEXITCODE -eq 0 -and $PyVer -match '^\d+\.\d+$' -and ([version]$PyVer -ge [version]"3.9")) {
+                return @{ Cmd = "python"; Args = @(); Ver = $PyVer }
+            }
+        } catch {}
     }
+
+    # 2b. Check Windows Python Launcher (py) across supported versions
+    if (Get-Command py -ErrorAction SilentlyContinue) {
+        foreach ($Tag in @("-3.13", "-3.12", "-3.11", "-3.10", "-3.9", "-3")) {
+            try {
+                $PyVer = (& py $Tag -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')" 2>$null | Out-String).Trim()
+                if ($LASTEXITCODE -eq 0 -and $PyVer -match '^\d+\.\d+$' -and ([version]$PyVer -ge [version]"3.9")) {
+                    return @{ Cmd = "py"; Args = @($Tag); Ver = $PyVer }
+                }
+            } catch {}
+        }
+    }
+
+    # 2c. Check standard per-user / system install folders (pre-PATH refresh)
+    $CandidateGlobs = @()
+    if ($env:LOCALAPPDATA) {
+        $CandidateGlobs += "$env:LOCALAPPDATA\Programs\Python\Python3*\python.exe"
+    }
+    if ($env:ProgramFiles) {
+        $CandidateGlobs += "$env:ProgramFiles\Python3*\python.exe"
+    }
+    foreach ($Glob in $CandidateGlobs) {
+        $ExeCandidates = Get-ChildItem -Path $Glob -ErrorAction SilentlyContinue | Sort-Object FullName -Descending
+        foreach ($Exe in $ExeCandidates) {
+            try {
+                $PyVer = (& $Exe.FullName -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')" 2>$null | Out-String).Trim()
+                if ($LASTEXITCODE -eq 0 -and $PyVer -match '^\d+\.\d+$' -and ([version]$PyVer -ge [version]"3.9")) {
+                    return @{ Cmd = $Exe.FullName; Args = @(); Ver = $PyVer }
+                }
+            } catch {}
+        }
+    }
+
+    return $null
 }
 
-if (-not $PythonCmd -and (Get-Command py -ErrorAction SilentlyContinue)) {
-    $PyVer = py -3 -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')" 2>$null
-    if ($PyVer -and ([version]$PyVer -ge [version]"3.9")) {
-        $PythonCmd = "py"
-        $PythonArgs = @("-3")
-    }
-}
+$PyInfo = Find-SupportedPython
 
-if (-not $PythonCmd) {
+if (-not $PyInfo) {
     Write-Host "[!] Python 3.9+ was not detected on this system." -ForegroundColor Yellow
     if (Get-Command winget -ErrorAction SilentlyContinue) {
         Write-Host "[*] Installing Python 3.12 via Windows Package Manager (winget)..." -ForegroundColor Cyan
         winget install Python.Python.3.12 --accept-package-agreements --accept-source-agreements
-        $env:Path = [System.Environment]::GetEnvironmentVariable("Path","Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path","User")
-        $PythonCmd = "python"
+        $env:Path = [System.Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path", "User")
+        $PyInfo = Find-SupportedPython
+        if (-not $PyInfo) {
+            Write-Host "[X] Python 3.9+ is still not usable after winget install." -ForegroundColor Red
+            Write-Host "[*] Please close and reopen PowerShell (or install Python >= 3.9 from https://www.python.org/downloads/ with 'Add Python to PATH' checked), then re-run this script." -ForegroundColor Yellow
+            Exit 1
+        }
     } else {
         Write-Host "[X] winget not available. Please install Python >= 3.9 from https://www.python.org/downloads/" -ForegroundColor Red
         Exit 1
     }
 }
 
-Write-Host "[+] Python environment verified ($PythonCmd)." -ForegroundColor Green
+$PythonCmd = $PyInfo.Cmd
+$PythonArgs = $PyInfo.Args
+Write-Host "[+] Python environment verified: Python $($PyInfo.Ver) ($PythonCmd)." -ForegroundColor Green
 
 # 3. Construct Arguments and Hand Off to setup.py
 $SetupScript = Join-Path $ProjectRoot "setup\setup.py"

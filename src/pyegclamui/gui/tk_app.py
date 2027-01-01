@@ -186,17 +186,17 @@ class TkinterApp:
 
         # 1. Scanner Tab
         self.tab_scan = ttk.Frame(self.notebook, padding=10)
-        self.notebook.add(self.tab_scan, text="  🔍 Antivirus Scanner  ")
+        self.notebook.add(self.tab_scan, text="  Antivirus Scanner  ")
         self._build_scanner_tab()
 
         # 2. Quarantine Vault Tab
         self.tab_quarantine = ttk.Frame(self.notebook, padding=10)
-        self.notebook.add(self.tab_quarantine, text="  🛡️ Quarantine Vault  ")
+        self.notebook.add(self.tab_quarantine, text="  Quarantine Vault  ")
         self._build_quarantine_tab()
 
         # 3. Engine & Maintenance Tab
         self.tab_maintenance = ttk.Frame(self.notebook, padding=10)
-        self.notebook.add(self.tab_maintenance, text="  🔄 Maintenance & Updates  ")
+        self.notebook.add(self.tab_maintenance, text="  Maintenance & Updates  ")
         self._build_maintenance_tab()
 
     def _build_scanner_tab(self):
@@ -204,22 +204,22 @@ class TkinterApp:
         action_bar = ttk.Frame(self.tab_scan)
         action_bar.pack(fill=tk.X, pady=(0, 8))
 
-        self.btn_quick = ttk.Button(action_bar, text="⚡ Quick Scan", command=self._start_quick_scan)
+        self.btn_quick = ttk.Button(action_bar, text="Quick Scan", command=self._start_quick_scan)
         self.btn_quick.pack(side=tk.LEFT, padx=3)
 
-        self.btn_full = ttk.Button(action_bar, text="🔍 Full Scan", command=self._start_full_scan)
+        self.btn_full = ttk.Button(action_bar, text="Full Scan", command=self._start_full_scan)
         self.btn_full.pack(side=tk.LEFT, padx=3)
 
-        self.btn_custom_folder = ttk.Button(action_bar, text="📂 Scan Folder...", command=self._browse_and_scan_folder)
+        self.btn_custom_folder = ttk.Button(action_bar, text="Scan Folder...", command=self._browse_and_scan_folder)
         self.btn_custom_folder.pack(side=tk.LEFT, padx=3)
 
-        self.btn_custom_file = ttk.Button(action_bar, text="📄 Scan File...", command=self._browse_and_scan_file)
+        self.btn_custom_file = ttk.Button(action_bar, text="Scan File...", command=self._browse_and_scan_file)
         self.btn_custom_file.pack(side=tk.LEFT, padx=3)
 
         # Retain btn_custom attribute for backwards compatibility
         self.btn_custom = self.btn_custom_folder
 
-        self.btn_stop = ttk.Button(action_bar, text="🛑 Stop Scan", command=self._stop_scan, state=tk.DISABLED)
+        self.btn_stop = ttk.Button(action_bar, text="Stop Scan", command=self._stop_scan, state=tk.DISABLED)
         self.btn_stop.pack(side=tk.RIGHT, padx=3)
 
         # Progress & Status Card
@@ -259,13 +259,13 @@ class TkinterApp:
         ctrl_frame = ttk.Frame(self.tab_quarantine)
         ctrl_frame.pack(fill=tk.X, pady=(0, 8))
 
-        btn_refresh = ttk.Button(ctrl_frame, text="🔄 Refresh Vault", command=self._refresh_quarantine_view)
+        btn_refresh = ttk.Button(ctrl_frame, text="Refresh Vault", command=self._refresh_quarantine_view)
         btn_refresh.pack(side=tk.LEFT, padx=4)
 
-        btn_restore = ttk.Button(ctrl_frame, text="↩️ Restore Selected", command=self._restore_quarantined)
+        btn_restore = ttk.Button(ctrl_frame, text="Restore Selected", command=self._restore_quarantined)
         btn_restore.pack(side=tk.LEFT, padx=4)
 
-        btn_delete = ttk.Button(ctrl_frame, text="🗑️ Delete Selected", command=self._delete_quarantined)
+        btn_delete = ttk.Button(ctrl_frame, text="Delete Selected", command=self._delete_quarantined)
         btn_delete.pack(side=tk.LEFT, padx=4)
 
         # Treeview for quarantined threats
@@ -313,7 +313,7 @@ class TkinterApp:
         )
         self.val_db_status.grid(row=1, column=1, sticky=tk.W, padx=6, pady=4)
 
-        self.btn_update_sig = ttk.Button(top_frame, text="🔄 Update Virus Signatures Now", command=self._start_signature_update)
+        self.btn_update_sig = ttk.Button(top_frame, text="Update Virus Signatures Now", command=self._start_signature_update)
         self.btn_update_sig.grid(row=2, column=0, columnspan=2, sticky=tk.W, padx=6, pady=8)
 
         # Maintenance Console
@@ -563,7 +563,7 @@ class TkinterApp:
                         text=f"Scanned: {self.scanned_count}  |  Threats Detected: {self.threats_count}  |  Elapsed: {elapsed_str}"
                     )
                     self.lbl_progress.config(text=f"Scanning: {Path(file_path).name}")
-                    self._log_msg(f"🟢 OK: {file_path}", "clean")
+                    self._log_msg(f"[OK] {file_path}", "clean")
 
                 elif ev_type == "threat_found":
                     t_info = msg[1]
@@ -576,7 +576,7 @@ class TkinterApp:
                     self.lbl_stats.config(
                         text=f"Scanned: {self.scanned_count}  |  Threats Detected: {self.threats_count}  |  Elapsed: {elapsed_str}"
                     )
-                    self._log_msg(f"🔴 THREAT DETECTED: {file_path} [{threat_name}] -> {action}", "threat")
+                    self._log_msg(f"[THREAT] {file_path} [{threat_name}] -> {action}", "threat")
 
                 elif ev_type == "status_msg":
                     self.lbl_progress.config(text=msg[1])
@@ -598,6 +598,9 @@ class TkinterApp:
                         bool(report.summary_text and report.summary_text.startswith("Error"))
                         or bool(report.summary_text and report.summary_text.startswith("Failed"))
                         or (report.errors_count > 0 and report.scanned_files == 0 and report.threats_found == 0)
+                    )
+                    is_partial_warning = bool(
+                        report.summary_text and report.summary_text.startswith("Warning:")
                     )
                     if report.cancelled:
                         status = "Scan cancelled."
@@ -627,6 +630,36 @@ class TkinterApp:
                         self._show_warning(
                             "Threats Detected",
                             f"Scan completed: {report.threats_found} threat(s) detected and remediated according to preferences."
+                        )
+                    elif is_partial_warning:
+                        status = "Scan completed with warnings (some items unreadable)."
+                        self.lbl_progress.config(text=status)
+                        summary = (
+                            f"=== Scan finished with warnings in {report.duration_seconds()}s ===\n"
+                            f"Total Files Scanned: {report.scanned_files} | Threats Found: 0\n"
+                            f"{report.summary_text}"
+                        )
+                        self._log_msg(summary, "warn")
+                        max_logged = 25
+                        for err in report.errors_list[:max_logged]:
+                            err_line = err.get("error") or ""
+                            if err_line:
+                                path_prefix = f"{err['path']}: " if err.get("path") else ""
+                                self._log_msg(f"[!] {path_prefix}{err_line}", "warn")
+                        remaining = len(report.errors_list) - max_logged
+                        if remaining > 0:
+                            self._log_msg(f"[!] ... and {remaining} more warning(s)", "warn")
+                        if sys.platform == "win32":
+                            skip_hint = "common for locked or protected system files"
+                        elif sys.platform == "darwin":
+                            skip_hint = "common for SIP/TCC-protected folders or root-owned items in /tmp"
+                        else:
+                            skip_hint = "common for root-owned items in /tmp"
+                        self._show_warning(
+                            "Scan Completed with Warnings",
+                            f"Scanned {report.scanned_files} accessible file(s); no threats found.\n\n"
+                            f"Some files/folders could not be read ({skip_hint}):\n"
+                            f"{report.summary_text}",
                         )
                     else:
                         status = "Scan completed clean."

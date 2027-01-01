@@ -102,10 +102,19 @@ class ClamScanner:
             home / "Documents",
         ]
         if sys.platform == "win32":
-            candidates.extend([
-                Path(os.getenv("TEMP", "")),
-                Path(os.getenv("APPDATA", "")) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup",
-            ])
+            temp_dir = os.getenv("TEMP", "").strip()
+            if temp_dir:
+                candidates.append(Path(temp_dir))
+            appdata_dir = os.getenv("APPDATA", "").strip()
+            if appdata_dir:
+                candidates.append(
+                    Path(appdata_dir)
+                    / "Microsoft"
+                    / "Windows"
+                    / "Start Menu"
+                    / "Programs"
+                    / "Startup"
+                )
         else:
             candidates.extend([
                 Path("/tmp"),
@@ -553,6 +562,8 @@ class ClamScanner:
         # Output parser loop
         exit_code: Optional[int] = None
         last_error_line = ""
+        fatal_error_line = ""
+        has_fatal_error = False
         try:
             if self.current_process.stdout:
                 for line in iter(self.current_process.stdout.readline, ""):
@@ -591,9 +602,31 @@ class ClamScanner:
                             last_error_line = err_text
                         report.errors_list.append({"path": parsed.get("path", ""), "error": err_text})
 
+                    elif ptype == "warning":
+                        warn_text = parsed.get("warning", "")
+                        if warn_text:
+                            last_error_line = warn_text
+                        report.errors_list.append({"path": parsed.get("path", ""), "error": warn_text})
+
                     elif ptype == "raw":
                         raw_text = parsed.get("text", "")
-                        if raw_text.startswith(("ERROR:", "LibClamAV Error:")):
+                        raw_lower = raw_text.lower()
+                        if raw_text.startswith(("LibClamAV Error:", "ERROR: Could not")):
+                            last_error_line = raw_text
+                            fatal_error_line = raw_text
+                            has_fatal_error = True
+                        elif raw_text.startswith(("ERROR:", "WARNING:", "LibClamAV Warning:")) or any(
+                            phrase in raw_lower
+                            for phrase in (
+                                "permission denied",
+                                "access denied",
+                                "access is denied",
+                                "operation not permitted",
+                                "can't open",
+                                "can't access",
+                                "can't stat",
+                            )
+                        ):
                             last_error_line = raw_text
 
                     elif ptype == "summary_scanned_files":
@@ -622,13 +655,27 @@ class ClamScanner:
             self.is_running = False
             self.current_process = None
 
-        # Validate scanner exit code (ClamAV: 0=clean, 1=virus found, 2=error)
+        # Validate scanner exit code (ClamAV: 0=clean, 1=virus found, 2=error/partial warnings)
         if not report.cancelled and exit_code is not None and exit_code not in (0, 1):
-            detail = last_error_line or f"Scanner process exited with code {exit_code}."
+            is_fatal = has_fatal_error or (report.scanned_files == 0 and report.threats_found == 0)
+            chosen_detail = fatal_error_line if (is_fatal and fatal_error_line) else last_error_line
+            detail = chosen_detail or f"Scanner process exited with code {exit_code}."
             report.errors_count = max(report.errors_count, 1)
-            report.errors_list.append({"path": "", "error": detail})
-            report.summary_text = f"Error: {detail}"
-            logger.error("Scanner '%s' exited with code %s: %s", engine_label, exit_code, detail)
+            if not any(e.get("error") == detail for e in report.errors_list):
+                report.errors_list.append({"path": "", "error": detail})
+            if is_fatal:
+                report.summary_text = f"Error: {detail}"
+                logger.error("Scanner '%s' exited with code %s: %s", engine_label, exit_code, detail)
+            else:
+                report.summary_text = (
+                    f"Warning: Scan completed with unreadable or skipped items ({detail})"
+                )
+                logger.warning(
+                    "Scanner '%s' completed with warnings (exit code %s): %s",
+                    engine_label,
+                    exit_code,
+                    detail,
+                )
 
         log_scan_report(
             scan_type=report.scan_type,
