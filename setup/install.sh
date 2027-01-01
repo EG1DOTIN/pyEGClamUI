@@ -73,6 +73,7 @@ find_supported_python() {
 }
 
 PYTHON_BIN="$(find_supported_python || true)"
+USED_UV_PYTHON=0
 
 if [ -z "$PYTHON_BIN" ]; then
     FOUND_VER="$(python3 --version 2>/dev/null || python --version 2>/dev/null || echo 'none')"
@@ -104,16 +105,53 @@ if [ -z "$PYTHON_BIN" ]; then
     PYTHON_BIN="$(find_supported_python || true)"
     if [ -z "$PYTHON_BIN" ]; then
         FINAL_VER="$(python3 --version 2>/dev/null || python --version 2>/dev/null || echo 'none')"
-        echo -e "${RED}[X] Python 3.9 or higher is required, but your OS only provides: ${FINAL_VER}.${RESET}"
-        echo -e "${YELLOW}[*] Aborting before installing ClamAV or GUI libraries.${RESET}"
-        if command -v apt-get &>/dev/null; then
-            echo -e "${CYAN}    On older Ubuntu (18.04 / 20.04), install Python 3.10+ first:${RESET}"
-            echo -e "      sudo apt-get install -y software-properties-common"
-            echo -e "      sudo add-apt-repository -y ppa:deadsnakes/ppa && sudo apt-get update"
-            echo -e "      sudo apt-get install -y python3.10 python3.10-venv python3.10-dev"
-            echo -e "    Or upgrade to Ubuntu 22.04 / 24.04 LTS, then re-run: bash setup/install.sh"
+        echo -e "${YELLOW}[!] OS only provides ${FINAL_VER}; Python 3.9+ is required.${RESET}"
+
+        # Rare-case fallback for legacy OSes (e.g., EOL Ubuntu 18.04 / Debian 10):
+        # use prebuilt Python 3.10 via uv (no compiling required). Never runs on modern OSes.
+        find_uv_bin() {
+            for uv_cand in uv "$HOME/.local/bin/uv" "$HOME/.cargo/bin/uv"; do
+                if command -v "$uv_cand" &>/dev/null; then
+                    command -v "$uv_cand"
+                    return 0
+                fi
+            done
+            return 1
+        }
+
+        UV_BIN="$(find_uv_bin || true)"
+        if [ -z "$UV_BIN" ] && command -v curl &>/dev/null; then
+            echo -e "${CYAN}[*] Fallback: installing uv to fetch prebuilt Python 3.10 (no compiling)...${RESET}"
+            if curl -LsSf https://astral.sh/uv/install.sh | sh; then
+                UV_BIN="$(find_uv_bin || true)"
+            fi
         fi
-        exit 1
+
+        if [ -n "$UV_BIN" ]; then
+            echo -e "${CYAN}[*] Installing prebuilt Python 3.10 via uv ($UV_BIN)...${RESET}"
+            if "$UV_BIN" python install 3.10; then
+                UV_PY="$("$UV_BIN" python find 3.10 2>/dev/null || true)"
+                if [ -n "$UV_PY" ] && [ -x "$UV_PY" ]; then
+                    PYTHON_BIN="$UV_PY"
+                    USED_UV_PYTHON=1
+                    echo -e "${GREEN}[+] Prebuilt Python ready via uv: $($PYTHON_BIN --version)${RESET}"
+                    echo -e "${CYAN}[*] Provisioning .venv via uv (--seed --clear)...${RESET}"
+                    "$UV_BIN" venv --seed --clear --python "$PYTHON_BIN" "$PROJECT_ROOT/.venv" || true
+                    echo -e "${YELLOW}[!] Note: Older OS libraries (e.g., glibc 2.27 on Ubuntu 18.04) may run in Lite/CLI mode instead of Qt6.${RESET}"
+                fi
+            fi
+        fi
+
+        if [ -z "$PYTHON_BIN" ]; then
+            echo -e "${RED}[X] Python 3.9 or higher is required, but your OS only provides: ${FINAL_VER}.${RESET}"
+            echo -e "${YELLOW}[*] Aborting before installing ClamAV or GUI libraries.${RESET}"
+            echo -e "${CYAN}    Recommended: upgrade to a supported OS (Ubuntu 22.04 / 24.04 LTS, Debian 12+, Fedora 38+).${RESET}"
+            echo -e "${CYAN}    Legacy Linux workaround (no compiling):${RESET}"
+            echo -e "      curl -LsSf https://astral.sh/uv/install.sh | sh"
+            echo -e "      uv python install 3.10 && uv venv --seed --python 3.10 .venv"
+            echo -e "      bash setup/install.sh"
+            exit 1
+        fi
     fi
 fi
 
@@ -121,8 +159,8 @@ fi
 if [[ "$OSTYPE" == "linux"* ]]; then
     if command -v apt-get &>/dev/null; then
         PY_MINOR_VER="$("$PYTHON_BIN" -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")' 2>/dev/null || echo "")"
-        # Check if venv and ensurepip work
-        if ! "$PYTHON_BIN" -c "import venv, ensurepip" &>/dev/null; then
+        # Check if venv and ensurepip work (skip apt python*-venv when using uv-managed Python)
+        if [ "$USED_UV_PYTHON" -eq 0 ] && ! "$PYTHON_BIN" -c "import venv, ensurepip" &>/dev/null; then
             echo -e "${YELLOW}[!] Installing required venv and build tools via apt (requires sudo)...${RESET}"
             sudo apt-get update
             if [ -n "$PY_MINOR_VER" ]; then
@@ -145,8 +183,8 @@ if [[ "$OSTYPE" == "linux"* ]]; then
             sudo apt-get install -y $MISSING_QT_LIBS || echo -e "${YELLOW}[!] Warning: Some Qt libraries could not be auto-installed. PySide6 will rely on system defaults.${RESET}"
         fi
 
-        # Check Tkinter availability for pyEGClamUI Lite GUI (especially on 32-bit or low-RAM systems)
-        if ! "$PYTHON_BIN" -c "import tkinter" &>/dev/null; then
+        # Check Tkinter availability for pyEGClamUI Lite GUI (skip apt when uv bundles Tcl/Tk)
+        if [ "$USED_UV_PYTHON" -eq 0 ] && ! "$PYTHON_BIN" -c "import tkinter" &>/dev/null; then
             echo -e "${CYAN}[*] Installing Tkinter for pyEGClamUI Lite GUI...${RESET}"
             if [ -n "$PY_MINOR_VER" ]; then
                 sudo apt-get install -y "python${PY_MINOR_VER}-tk" \

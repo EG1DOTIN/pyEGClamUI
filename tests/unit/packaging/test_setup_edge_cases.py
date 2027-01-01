@@ -305,6 +305,39 @@ def test_windows_ps1_scripts_sync():
         )
 
 
+def test_venv_manager_create_clears_and_falls_back_to_uv(tmp_path):
+    """VenvManager.create() passes --clear on retry and falls back to uv venv when ensurepip fails."""
+    logger = SetupLogger()
+    mgr = VenvManager(tmp_path, logger)
+    # Simulate a leftover partial .venv from a failed first attempt
+    (mgr.venv_dir / "bin").mkdir(parents=True)
+    fake_uv = tmp_path / "uv"
+    fake_uv.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+
+    cmds = []
+
+    def fake_run(cmd, **kwargs):
+        cmds.append(cmd)
+        m = MagicMock()
+        # Fail standard `python -m venv`, succeed on `uv venv`
+        m.returncode = 0 if cmd[0] == str(fake_uv) else 1
+        m.stderr = "ensurepip failed" if m.returncode else ""
+        return m
+
+    with (
+        patch("venv.EnvBuilder.create", side_effect=RuntimeError("ensurepip exited 1")),
+        patch("setup.run_hidden_process", side_effect=fake_run),
+        patch("shutil.which", return_value=str(fake_uv)),
+    ):
+        assert mgr.create() is True
+
+    assert len(cmds) == 2
+    assert "--clear" in cmds[0]
+    assert cmds[1][:4] == [str(fake_uv), "venv", "--seed", "--clear"]
+    assert "--python" in cmds[1]
+    assert str(mgr.venv_dir) in cmds[1]
+
+
 if __name__ == "__main__":
     print("\n=== Running test_setup_edge_cases.py test suite ===")
     test_system_detector_executable_discovery()

@@ -510,7 +510,9 @@ class VenvManager:
             return True
         except Exception as e:
             self.logger.warn(f"Standard venv module failed ({e}), falling back to subprocess...")
-            cmd = [sys.executable, "-m", "venv"]
+            if self.venv_dir.is_dir():
+                shutil.rmtree(self.venv_dir, ignore_errors=True)
+            cmd = [sys.executable, "-m", "venv", "--clear"]
             if system_site:
                 cmd.append("--system-site-packages")
             cmd.append(str(self.venv_dir))
@@ -520,10 +522,29 @@ class VenvManager:
                 self.logger.ok("Virtual environment (.venv) created via subprocess.")
                 return True
 
+            # Fallback for uv-managed Python builds where ensurepip may be unavailable
+            uv_candidates = [
+                shutil.which("uv"),
+                str(Path.home() / ".local" / "bin" / "uv"),
+                str(Path.home() / ".cargo" / "bin" / "uv"),
+            ]
+            uv_bin = next((c for c in uv_candidates if c and Path(c).is_file()), None)
+            if uv_bin:
+                self.logger.warn("Attempting .venv creation via uv (--seed --clear)...")
+                uv_cmd = [uv_bin, "venv", "--seed", "--clear", "--python", sys.executable, str(self.venv_dir)]
+                self.logger.exec(" ".join(uv_cmd))
+                uv_res = run_hidden_process(uv_cmd, capture_output=True)
+                if uv_res.returncode == 0:
+                    self.logger.ok("Virtual environment (.venv) created via uv.")
+                    return True
+                self.logger.warn(f"uv venv fallback failed: {uv_res.stderr.strip()}")
+
             # Debian/Ubuntu fallback: If ensurepip failed due to missing python3-venv package
             if sys.platform.startswith("linux"):
                 self.logger.warn("Subprocess venv creation failed. Attempting creation without pip...")
-                cmd_nopip = [sys.executable, "-m", "venv", "--without-pip"]
+                if self.venv_dir.is_dir():
+                    shutil.rmtree(self.venv_dir, ignore_errors=True)
+                cmd_nopip = [sys.executable, "-m", "venv", "--clear", "--without-pip"]
                 if system_site:
                     cmd_nopip.append("--system-site-packages")
                 cmd_nopip.append(str(self.venv_dir))
@@ -535,11 +556,15 @@ class VenvManager:
                     if boot_res.returncode == 0:
                         self.logger.ok("Pip bootstrapped successfully.")
                         return True
+                    self.logger.warn(f"ensurepip bootstrap failed: {boot_res.stderr.strip()}")
 
             self.logger.error(f"Failed to create .venv: {res.stderr}")
             if sys.platform.startswith("linux"):
                 self.logger.error("On Debian/Ubuntu systems, install the venv package using:")
                 self.logger.error("  sudo apt-get install -y python3-venv python3-pip")
+                if uv_bin is None:
+                    self.logger.error("On legacy Linux without python3-venv, try uv:")
+                    self.logger.error("  uv venv --seed --python 3.10 .venv")
             return False
 
     def _is_32bit_architecture(self) -> bool:

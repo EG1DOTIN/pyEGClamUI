@@ -64,6 +64,22 @@ Detailed architectural, technical, and operational documentation is available in
 
 ---
 
+## System & OS Requirements
+
+Requires **Python `3.9+`** (`setuptools >= 61.0`) and **ClamAV** (`clamscan` / `freshclam`). Full PySide6/Qt6 builds require 64-bit platforms (`PySide6 >= 6.2.0`).
+
+| Platform | 🟢 Tier 1 (Qt6 / PySide6) | 🟡 Tier 2 (Tkinter Lite / CLI) | ❌ Not Supported |
+| :--- | :--- | :--- | :--- |
+| **Linux (x86_64)** | Ubuntu **22.04 / 24.04 LTS**, Debian **12+**, Fedora **38+**, Arch (`glibc >= 2.28`; newer Qt6 `>= 2.34`, ≥ 4 GB RAM) | Ubuntu **20.04**, Debian **11**, antiX / Puppy / < 4 GB RAM with Python **3.9+** | Ubuntu **18.04 & older**, Debian **10 & older**, CentOS/RHEL **7 & older** (Python ≤ 3.7, old `glibc`) |
+| **Linux (32-bit / ARM)** | — *(no PySide6 wheels)* | antiX / Debian **i686**, Raspberry Pi OS (Python **3.9+** & `python3-tk`) | Any OS with only Python **≤ 3.8** |
+| **Windows** | **Windows 10 (1809+) / 11** (64-bit `x86_64`) | Windows 10/11 (< 4 GB RAM) | **Windows 7, 8, 8.1, XP/Vista, 32-bit Windows** |
+| **macOS** | **macOS 14.4+** (newer Qt6 wheels), or **12–13** (pinned older Qt6), Intel & Apple Silicon | Earlier macOS with Python **3.9+** & Tcl/Tk | **macOS 10.15 (Catalina) & older** *(11 Big Sur unsupported by newer PySide6)* |
+
+> [!NOTE]
+> On legacy Linux where only Python `< 3.9` is provided, `setup/install.sh` automatically offers a fallback using **uv** to fetch prebuilt Python `3.10` (no compiling required). Modern OSes with Python `3.9+` never trigger `uv`. See [Cross-Platform Matrix](docs/CROSS_PLATFORM.md) for details.
+
+---
+
 ## Quick Installation & One-Liners
 
 pyEGClamUI includes an automated, cross-platform bootstrap setup suite ([`setup/README.md`](setup/README.md)) that provisions Python, creates an isolated virtual environment (`.venv`), checks ClamAV, and configures desktop shortcuts automatically.

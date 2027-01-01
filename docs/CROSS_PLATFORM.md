@@ -6,7 +6,7 @@
 
 ## 1. Operating System Capabilities Matrix
 
-| Feature | Windows (10 / 11) | Linux (Ubuntu, Fedora, Arch) | macOS (12+ Monterey to Sonoma) |
+| Feature | Windows (10 / 11, 64-bit) | Linux (Ubuntu 22.04+, Debian 12+, Fedora, Arch) | macOS (14.4+ / 12–13 pinned or Lite) |
 | :--- | :--- | :--- | :--- |
 | **Primary Execution Backend** | `clamscan.exe` CLI process | `clamd` Unix socket or `clamscan` | `clamd` Unix socket or `clamscan` |
 | **Daemon Socket Communication** | TCP (`127.0.0.1:3310`) | Unix socket (`/var/run/clamav/clamd.ctl`) | Unix socket (`/opt/homebrew/var/run/...`) |
@@ -16,6 +16,20 @@
 | **Automated Engine Installer** | Winget + Cisco MSI silent installer | Tailored package manager instructions (`apt`/`dnf`) | Homebrew (`brew install clamav`) |
 | **Safe Threat Trash / Recycling** | Windows Recycle Bin (`send2trash`) | FreeDesktop Trash (`~/.local/share/Trash`) | macOS Trash (`~/.Trash`) |
 | **Window Frame Behavior** | Native Windows Aero Snap | Native Wayland / X11 Tiling & Floating | macOS Native Split View & Cocoa Frames |
+
+### 1.1 Supported vs. Unsupported Operating Systems
+
+Baseline requirements from [`../pyproject.toml`](../pyproject.toml): **Python `>= 3.9`**, **`setuptools >= 61.0`**, and **`PySide6 >= 6.2.0`** (64-bit only).
+
+| OS Family | 🟢 Tier 1 (Qt6 / PySide6) | 🟡 Tier 2 (Tkinter Lite / CLI) | ❌ Not Supported |
+| :--- | :--- | :--- | :--- |
+| **Linux (x86_64)** | Ubuntu 22.04 / 24.04 LTS, Debian 12+, Fedora 38+, Arch (`glibc >= 2.28`, newer PySide6 `>= 2.34`, ≥ 4 GB RAM) | Ubuntu 20.04, Debian 11, antiX / Puppy Linux / < 4 GB RAM VMs (Python 3.9+) | Ubuntu 18.04 & older, Debian 10 & older, CentOS/RHEL 7 & older |
+| **Linux (32-bit / ARM)** | — *(no PySide6 wheels on `i386`/`i686`/`armv7l`)* | Debian / antiX `i686`, Raspberry Pi OS (Python 3.9+ & `python3-tk`) | Any OS with only Python ≤ 3.8 |
+| **Windows** | Windows 10 (1809+) / 11 (64-bit `x86_64`) | Windows 10/11 (< 4 GB RAM) | Windows 7, 8, 8.1, XP/Vista, all 32-bit Windows |
+| **macOS** | macOS 14.4+ (newer PySide6), or 12–13 (pinned older PySide6), `x86_64` & `arm64` | Earlier macOS with Python 3.9+ & Tcl/Tk | macOS 10.15 (Catalina) & older *(11 Big Sur dropped by newer PySide6)* |
+
+> [!NOTE]
+> On EOL Linux systems where OS repositories only ship Python `< 3.9` (and `deadsnakes` PPA packages are unavailable), [`../setup/install.sh`](../setup/install.sh) uses **`uv`** only as a fallback to fetch prebuilt Python `3.10` without compiling. Old `glibc` releases such as Ubuntu 18.04 (`glibc 2.27`) still cannot run PySide6/Qt6 wheels and are limited to Lite/CLI mode.
 
 ---
 
