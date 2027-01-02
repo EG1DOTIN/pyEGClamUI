@@ -529,6 +529,25 @@ def test_tkinter_app_partial_warning_caps_logged_items():
         assert any("... and 5 more warning(s)" in line for line in logged)
 
 
+def test_tkinter_app_update_done_refreshes_header_signature_label():
+    """After VSD update finishes, header card val_sig refreshes without restart."""
+    mock_root = MagicMock()
+    app, mock_detector, _, _, _ = _create_test_app(mock_root)
+    app.val_sig = MagicMock()
+    app.val_db_status = MagicMock()
+    app.btn_update_sig = MagicMock()
+    app.is_updating = True
+    mock_detector.has_virus_signatures.return_value = True
+    mock_detector.get_engine_version.return_value = {"db_version": "28228"}
+    app.event_queue.put(("update_done", "Database updated successfully.", True))
+
+    with patch.object(app, "_show_info"):
+        app._poll_event_queue()
+
+    mock_detector.invalidate_cache.assert_called_once()
+    app.val_sig.config.assert_called_once_with(text="Active (v28228)", foreground="#16a34a")
+
+
 def test_tkinter_app_launch_scan_missing_signatures():
     """Regression test: missing signatures switches to tab_maintenance and calls _start_signature_update."""
     mock_root = MagicMock()

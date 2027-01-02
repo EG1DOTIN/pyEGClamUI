@@ -38,6 +38,8 @@ class ClamUpdater:
             return False, "ClamAV engine not installed"
 
         date_str = info.get("db_date", "")
+        if date_str == "Run FreshClam" or not info.get("has_signatures", True):
+            return False, "No signatures found yet. Click Update."
         if not date_str or date_str in ["Unknown", "Error"]:
             return False, "Database date unknown"
 
@@ -113,32 +115,50 @@ class ClamUpdater:
             on_line("Connecting to ClamAV database mirrors...\n")
 
         try:
-            self.current_process = spawn_hidden_process(
-                cmd,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                bufsize=1,
+            return_code, full_log = self._execute_freshclam(cmd, on_line=on_line)
+
+            # Ubuntu/Debian AppArmor confines /usr/bin/freshclam to /etc/clamav/freshclam.conf
+            # and /var/lib/clamav/, blocking user-dir configs under ~/.config/.
+            combined_lower = "\n".join(full_log).lower()
+            is_config_blocked = (
+                return_code not in (0, 1)
+                and sys.platform.startswith("linux")
+                and (
+                    "can't open/parse the config file" in combined_lower
+                    or "permission denied" in combined_lower
+                )
+                and Path("/etc/clamav/freshclam.conf").is_file()
             )
 
-            full_log = []
-            try:
-                if self.current_process.stdout:
-                    for line in iter(self.current_process.stdout.readline, ""):
-                        line_str = line.strip()
-                        if line_str:
-                            full_log.append(line_str)
-                            if on_line:
-                                on_line(line_str + "\n")
-            finally:
-                if self.current_process and self.current_process.stdout:
-                    try:
-                        self.current_process.stdout.close()
-                    except Exception:
-                        pass
-
-            self.current_process.wait()
-            return_code = self.current_process.returncode
-            self.current_process = None
+            if is_config_blocked:
+                pkexec = shutil.which("pkexec")
+                if pkexec:
+                    notice = (
+                        "[*] System AppArmor restricts user freshclam.conf; "
+                        "retrying with system config (/etc/clamav/freshclam.conf)..."
+                    )
+                    if on_line:
+                        on_line(notice + "\n")
+                    sys_rc, sys_log = self._execute_freshclam(
+                        [pkexec, freshclam, "--stdout"], on_line=on_line
+                    )
+                    if sys_rc in (0, 1):
+                        return_code, full_log = sys_rc, sys_log
+                    elif sys_rc in (126, 127):
+                        msg = "Database update cancelled (administrator prompt declined)."
+                        if on_finished:
+                            on_finished(False, msg)
+                        return False, msg
+                    else:
+                        return_code, full_log = sys_rc, sys_log
+                else:
+                    msg = (
+                        "System AppArmor blocked user freshclam.conf. "
+                        "Run 'sudo freshclam' in a terminal to update signatures."
+                    )
+                    if on_finished:
+                        on_finished(False, msg)
+                    return False, msg
 
             # freshclam return codes: 0 = updated, 1 = already up-to-date
             if return_code == 0:
@@ -153,7 +173,7 @@ class ClamUpdater:
                 self.config.set("last_update_check", datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
             else:
                 success = False
-                status_msg = f"Database update failed (exit code {return_code}). Check internet connectivity."
+                status_msg = self._format_update_failure(return_code, full_log)
 
             if on_finished:
                 on_finished(success, status_msg)
@@ -171,6 +191,57 @@ class ClamUpdater:
             if on_finished:
                 on_finished(False, err_msg)
             return False, err_msg
+
+    def _execute_freshclam(
+        self,
+        cmd: list[str],
+        on_line: Optional[Callable[[str], None]] = None,
+    ) -> Tuple[int, list[str]]:
+        """Runs a freshclam command, streaming lines and clearing current_process safely."""
+        full_log: list[str] = []
+        self.current_process = spawn_hidden_process(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            bufsize=1,
+        )
+        try:
+            if self.current_process.stdout:
+                for line in iter(self.current_process.stdout.readline, ""):
+                    line_str = line.strip()
+                    if line_str:
+                        full_log.append(line_str)
+                        if on_line:
+                            on_line(line_str + "\n")
+            self.current_process.wait()
+            return int(self.current_process.returncode or 0), full_log
+        finally:
+            if self.current_process and self.current_process.stdout:
+                try:
+                    self.current_process.stdout.close()
+                except Exception:
+                    pass
+            self.current_process = None
+
+    @staticmethod
+    def _format_update_failure(return_code: int, log_lines: list[str]) -> str:
+        """Builds an actionable error message from freshclam output instead of guessing."""
+        joined_lower = "\n".join(log_lines).lower()
+        if "locked by another process" in joined_lower or "already running" in joined_lower:
+            return (
+                "ClamAV's background updater (clamav-freshclam) is currently running. "
+                "Wait a moment or run 'sudo systemctl restart clamav-freshclam'."
+            )
+        error_lines = [ln for ln in log_lines if "ERROR:" in ln or "error:" in ln.lower()]
+        if error_lines:
+            detail = error_lines[-1]
+            if any(
+                k in detail.lower()
+                for k in ("download", "connect", "resolve", "timeout", "mirror", "http", "curl")
+            ):
+                return f"Database update failed: {detail}. Check internet connectivity."
+            return f"Database update failed: {detail}"
+        return f"Database update failed (exit code {return_code}). Check internet connectivity."
 
     def cancel(self):
         """Terminates active freshclam update process if running."""

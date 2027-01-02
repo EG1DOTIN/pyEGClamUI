@@ -208,4 +208,21 @@ According to official ClamAV documentation, the ClamAV backend components intera
 > 2. It avoids the Debian/antiX package hook crash where `clamav-daemon` fails post-install due to missing initial definitions.
 > 3. It protects low-RAM systems from the Linux kernel Out-Of-Memory (OOM) killer terminating background processes.
 
+---
+
+## 8. Ubuntu AppArmor, Legacy OS Routing & `freshclam` Updates
+
+Ubuntu ships a default **AppArmor** profile (`/etc/apparmor.d/usr.bin.freshclam`) that restricts `/usr/bin/freshclam` to `/etc/clamav/freshclam.conf` and `/var/lib/clamav/`. Distributions without AppArmor (such as antiX Linux) allow user-scoped configs under `~/.config/pyegclamui/`.
+
+| Scenario | Behavior | Implementation |
+| :--- | :--- | :--- |
+| **🟢 antiX / non-AppArmor Linux** | Runs `freshclam --config-file=~/.config/pyegclamui/freshclam.conf --stdout` directly without elevation. | [`updater.py`](../src/pyegclamui/core/updater.py) |
+| **🛡️ Ubuntu (AppArmor active)** | Detects `Can't open/parse the config file` / `Permission denied` and retries via `pkexec freshclam --stdout` using `/etc/clamav/freshclam.conf`. | [`updater.py`](../src/pyegclamui/core/updater.py) |
+| **🟡 `clamav-freshclam` lock active** | Reports that the background updater already holds the lock instead of blaming internet connectivity. | [`updater.py`](../src/pyegclamui/core/updater.py) |
+| **🟡 Legacy / EOL OS (e.g., Ubuntu 18.04)** | Automatically routes desktop icon & CLI launcher to **pyEGClamUI Lite (Tkinter)** when `glibc < 2.28`, Ubuntu `< 20.04`, Debian `< 11`, macOS `< 12`, or Windows `< 10`. | [`system_capability.py`](../src/pyegclamui/core/system_capability.py) |
+
+> [!TIP]
+> If `pkexec` is unavailable on a headless or minimal Ubuntu system, update signatures manually with `sudo freshclam --stdout` (or stop the background service first: `sudo systemctl restart clamav-freshclam`).
+
+
 

@@ -38,3 +38,114 @@ def test_updater_is_database_recent_outdated():
     is_recent, msg = updater.is_database_recent(max_days=7)
     assert not is_recent
     assert "Outdated" in msg
+
+
+def test_updater_is_database_recent_missing_signatures():
+    """'Run FreshClam' sentinel reports missing signatures instead of parse failure."""
+    updater = ClamUpdater()
+    updater.detector.get_engine_version = lambda: {
+        "installed": True,
+        "clamav_version": "ClamAV 0.103.8",
+        "db_version": "Missing (Update Required)",
+        "db_date": "Run FreshClam",
+        "has_signatures": False,
+    }
+    is_recent, msg = updater.is_database_recent()
+    assert not is_recent
+    assert "No signatures found" in msg
+    assert "Unable to parse" not in msg
+
+
+def test_updater_apparmor_fallback_via_pkexec_succeeds(tmp_path):
+    """Ubuntu AppArmor block on user freshclam.conf retries with pkexec system config."""
+    from pathlib import Path
+    from unittest.mock import patch
+
+    updater = ClamUpdater()
+    updater.detector.get_freshclam_path = lambda: "/usr/bin/freshclam"
+    updater.detector.invalidate_cache = lambda: None
+    updater.config.set = lambda *a, **kw: None
+
+    calls = []
+
+    def fake_exec(cmd, on_line=None):
+        calls.append(cmd)
+        if cmd[0] == "/usr/bin/pkexec":
+            return 0, ["Database updated successfully"]
+        return 2, [f"ERROR: Can't open/parse the config file {tmp_path}/freshclam.conf"]
+
+    orig_is_file = Path.is_file
+
+    def fake_is_file(self):
+        if str(self) == "/etc/clamav/freshclam.conf":
+            return True
+        return orig_is_file(self)
+
+    with (
+        patch("pyegclamui.core.updater.AppPaths.get_config_dir", return_value=tmp_path),
+        patch("pyegclamui.core.updater.AppPaths.get_database_dir", return_value=tmp_path / "db"),
+        patch("sys.platform", "linux"),
+        patch("shutil.which", return_value="/usr/bin/pkexec"),
+        patch.object(Path, "is_file", fake_is_file),
+        patch.object(updater, "_execute_freshclam", side_effect=fake_exec),
+    ):
+        ok, msg = updater.run_update()
+
+    assert ok is True
+    assert "updated successfully" in msg.lower()
+    assert len(calls) == 2
+    assert calls[1] == ["/usr/bin/pkexec", "/usr/bin/freshclam", "--stdout"]
+
+
+def test_updater_apparmor_pkexec_cancel_returns_clear_message(tmp_path):
+    """Declining pkexec prompt reports cancellation cleanly."""
+    from pathlib import Path
+    from unittest.mock import patch
+
+    updater = ClamUpdater()
+    updater.detector.get_freshclam_path = lambda: "/usr/bin/freshclam"
+
+    def fake_exec(cmd, on_line=None):
+        if cmd[0] == "/usr/bin/pkexec":
+            return 126, []
+        return 2, [f"ERROR: Can't open/parse the config file {tmp_path}/freshclam.conf"]
+
+    orig_is_file = Path.is_file
+
+    def fake_is_file(self):
+        if str(self) == "/etc/clamav/freshclam.conf":
+            return True
+        return orig_is_file(self)
+
+    with (
+        patch("pyegclamui.core.updater.AppPaths.get_config_dir", return_value=tmp_path),
+        patch("pyegclamui.core.updater.AppPaths.get_database_dir", return_value=tmp_path / "db"),
+        patch("sys.platform", "linux"),
+        patch("shutil.which", return_value="/usr/bin/pkexec"),
+        patch.object(Path, "is_file", fake_is_file),
+        patch.object(updater, "_execute_freshclam", side_effect=fake_exec),
+    ):
+        ok, msg = updater.run_update()
+
+    assert ok is False
+    assert "cancelled" in msg.lower()
+
+
+def test_updater_format_failure_lock_and_specific_error():
+    """Failure formatter distinguishes daemon lock, non-network errors, and network errors."""
+    lock_msg = ClamUpdater._format_update_failure(
+        2, ["ERROR: /var/log/clamav/freshclam.log is locked by another process"]
+    )
+    assert "clamav-freshclam" in lock_msg
+    assert "internet" not in lock_msg.lower()
+
+    cfg_msg = ClamUpdater._format_update_failure(
+        2, ["ERROR: Can't open/parse the config file /tmp/freshclam.conf"]
+    )
+    assert "Can't open/parse" in cfg_msg
+    assert "internet" not in cfg_msg.lower()
+
+    net_msg = ClamUpdater._format_update_failure(
+        2, ["ERROR: Can't download main.cvd from database.clamav.net"]
+    )
+    assert "internet connectivity" in net_msg.lower()

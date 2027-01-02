@@ -146,6 +146,8 @@ class TkinterApp:
         """Displays system capabilities, ClamAV engine status, and daemon mode."""
         header_frame = ttk.LabelFrame(self.root, text=" System Status & Engine Health ", padding=10)
         header_frame.pack(fill=tk.X, padx=12, pady=(10, 6))
+        header_frame.columnconfigure(1, weight=1)
+        header_frame.columnconfigure(3, weight=1)
 
         # Row 1: Engine & Signatures
         clamscan_path = self.detector.get_clamscan_path()
@@ -153,31 +155,37 @@ class TkinterApp:
         has_sigs = self.detector.has_virus_signatures()
         ver_info = self.detector.get_engine_version()
         db_ver = ver_info.get("db_version", "Unknown")
-        sig_str = f"Active (v{db_ver})" if has_sigs else "Missing (Update Required)"
+        sig_str = f"Active (v{db_ver})" if has_sigs else "Missing (Update Needed)"
 
         lbl_engine = ttk.Label(header_frame, text="Antivirus Engine:", font=("Helvetica", 9, "bold"))
-        lbl_engine.grid(row=0, column=0, sticky=tk.W, padx=6, pady=2)
+        lbl_engine.grid(row=0, column=0, sticky=tk.W, padx=(6, 4), pady=2)
         val_engine = ttk.Label(header_frame, text=engine_str, foreground="#16a34a" if clamscan_path else "#dc2626")
-        val_engine.grid(row=0, column=1, sticky=tk.W, padx=6, pady=2)
+        val_engine.grid(row=0, column=1, sticky=tk.W, padx=4, pady=2)
 
-        lbl_sig = ttk.Label(header_frame, text="Virus Signatures (VSD):", font=("Helvetica", 9, "bold"))
-        lbl_sig.grid(row=0, column=2, sticky=tk.W, padx=12, pady=2)
-        val_sig = ttk.Label(header_frame, text=sig_str, foreground="#16a34a" if has_sigs else "#dc2626")
-        val_sig.grid(row=0, column=3, sticky=tk.W, padx=6, pady=2)
+        lbl_sig = ttk.Label(header_frame, text="Virus Signatures:", font=("Helvetica", 9, "bold"))
+        lbl_sig.grid(row=0, column=2, sticky=tk.W, padx=(10, 4), pady=2)
+        self.val_sig = ttk.Label(
+            header_frame,
+            text=sig_str,
+            foreground="#16a34a" if has_sigs else "#dc2626",
+            wraplength=230,
+        )
+        self.val_sig.grid(row=0, column=3, sticky=tk.W, padx=4, pady=2)
 
         # Row 2: Daemon & Architecture
         daemon_active, conn_type = self.detector.check_daemon_socket()
-        daemon_str = f"Active ({conn_type})" if daemon_active else "Offline (On-Demand Mode)"
+        daemon_str = f"Active ({conn_type})" if daemon_active else "Offline (On-Demand)"
         lbl_daemon = ttk.Label(header_frame, text="Daemon Acceleration:", font=("Helvetica", 9, "bold"))
-        lbl_daemon.grid(row=1, column=0, sticky=tk.W, padx=6, pady=2)
+        lbl_daemon.grid(row=1, column=0, sticky=tk.W, padx=(6, 4), pady=2)
         val_daemon = ttk.Label(header_frame, text=daemon_str, foreground="#16a34a" if daemon_active else "#d97706")
-        val_daemon.grid(row=1, column=1, sticky=tk.W, padx=6, pady=2)
+        val_daemon.grid(row=1, column=1, sticky=tk.W, padx=4, pady=2)
 
-        ram_info = f"{self.specs.get('ram_gb', 0)} GB RAM | {self.specs.get('machine', '')} ({'64-bit' if self.specs.get('is_64bit') else '32-bit'})"
+        bits = "64" if self.specs.get("is_64bit") else "32"
+        ram_info = f"{self.specs.get('ram_gb', 0)} GB | {self.specs.get('machine', '')} ({bits}-bit)"
         lbl_arch = ttk.Label(header_frame, text="Execution Profile:", font=("Helvetica", 9, "bold"))
-        lbl_arch.grid(row=1, column=2, sticky=tk.W, padx=12, pady=2)
-        val_arch = ttk.Label(header_frame, text=f"{ram_info} - Lite Mode")
-        val_arch.grid(row=1, column=3, sticky=tk.W, padx=6, pady=2)
+        lbl_arch.grid(row=1, column=2, sticky=tk.W, padx=(10, 4), pady=2)
+        val_arch = ttk.Label(header_frame, text=ram_info, wraplength=230)
+        val_arch.grid(row=1, column=3, sticky=tk.W, padx=4, pady=2)
 
     def _build_notebook_tabs(self):
         """Builds tabs for Scanner, Quarantine Vault, and Updates."""
@@ -309,7 +317,10 @@ class TkinterApp:
         lbl_status = ttk.Label(top_frame, text="Database Status:")
         lbl_status.grid(row=1, column=0, sticky=tk.W, padx=6, pady=4)
         self.val_db_status = ttk.Label(
-            top_frame, text=status_msg, foreground="#16a34a" if is_recent else "#d97706"
+            top_frame,
+            text=status_msg,
+            foreground="#16a34a" if is_recent else "#d97706",
+            wraplength=460,
         )
         self.val_db_status.grid(row=1, column=1, sticky=tk.W, padx=6, pady=4)
 
@@ -320,7 +331,7 @@ class TkinterApp:
         console_frame = ttk.LabelFrame(self.tab_maintenance, text=" Maintenance Output Stream ", padding=6)
         console_frame.pack(fill=tk.BOTH, expand=True)
 
-        self.txt_maint = tk.Text(console_frame, wrap=tk.NONE, height=10, bg="#1e1e1e", fg="#e0e0e0", font=("Courier", 9))
+        self.txt_maint = tk.Text(console_frame, wrap=tk.WORD, height=10, bg="#1e1e1e", fg="#e0e0e0", font=("Courier", 9))
         m_scroll = ttk.Scrollbar(console_frame, orient=tk.VERTICAL, command=self.txt_maint.yview)
         self.txt_maint.configure(yscrollcommand=m_scroll.set)
         m_scroll.pack(side=tk.RIGHT, fill=tk.Y)
@@ -685,6 +696,14 @@ class TkinterApp:
                         is_recent, db_msg = self.updater.is_database_recent()
                         self.val_db_status.config(
                             text=db_msg, foreground="#16a34a" if is_recent else "#d97706"
+                        )
+                    if hasattr(self, "val_sig") and hasattr(self, "detector") and self.detector:
+                        has_sigs = self.detector.has_virus_signatures()
+                        ver_info = self.detector.get_engine_version()
+                        db_ver = ver_info.get("db_version", "Unknown")
+                        sig_str = f"Active (v{db_ver})" if has_sigs else "Missing (Update Needed)"
+                        self.val_sig.config(
+                            text=sig_str, foreground="#16a34a" if has_sigs else "#dc2626"
                         )
                     if update_ok:
                         self._show_info("Signatures Updated", msg[1])
