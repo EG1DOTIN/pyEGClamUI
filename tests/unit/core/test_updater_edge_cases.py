@@ -165,7 +165,7 @@ def test_updater_detects_running_freshclam_cross_platform():
         "db_date": "Run FreshClam",
         "has_signatures": False,
     }
-    fake_proc = SimpleNamespace(info={"pid": 99999, "name": "freshclam", "cmdline": ["/usr/bin/freshclam", "-d"]})
+    fake_proc = SimpleNamespace(info={"pid": 99999, "name": "freshclam", "cmdline": ["/usr/bin/freshclam", "--stdout"]})
     with patch("psutil.process_iter", return_value=[fake_proc]):
         running, reason = ClamUpdater.is_update_in_progress()
         assert running is True
@@ -199,3 +199,58 @@ def test_updater_read_recent_freshclam_log(tmp_path):
         path, lines = ClamUpdater.read_recent_freshclam_log()
     assert path is None
     assert lines == []
+
+
+def test_updater_ignores_sleeping_freshclam_daemon():
+    """Resident `freshclam -d` daemon must not lock the UI in 'Updating...' state."""
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    daemon_proc = SimpleNamespace(
+        info={"pid": 12345, "name": "freshclam", "cmdline": ["/usr/bin/freshclam", "-d", "--foreground=true"]}
+    )
+    with patch("psutil.process_iter", return_value=[daemon_proc]):
+        running, _ = ClamUpdater.is_update_in_progress()
+        assert running is False
+        assert ClamUpdater.has_freshclam_daemon() is True
+
+
+def test_updater_get_freshclam_cooldown():
+    """Detects active future cool-down timestamps and ignores expired ones."""
+    from datetime import datetime, timedelta
+    from unittest.mock import patch
+
+    future_ts = (datetime.now() + timedelta(hours=3)).strftime("%Y-%m-%d %H:%M:%S")
+    past_ts = (datetime.now() - timedelta(hours=3)).strftime("%Y-%m-%d %H:%M:%S")
+
+    with patch.object(
+        ClamUpdater,
+        "read_recent_freshclam_log",
+        return_value=(None, [f"WARNING: You are still on cool-down until after: {future_ts}"]),
+    ):
+        assert ClamUpdater.get_freshclam_cooldown() == future_ts
+
+    with patch.object(
+        ClamUpdater,
+        "read_recent_freshclam_log",
+        return_value=(None, [f"WARNING: You are still on cool-down until after: {past_ts}"]),
+    ):
+        assert ClamUpdater.get_freshclam_cooldown() is None
+
+
+def test_updater_stop_external_update():
+    """Terminates active non-daemon freshclam and ignores sleeping daemons."""
+    from unittest.mock import MagicMock, patch
+
+    daemon_proc = MagicMock()
+    daemon_proc.info = {"pid": 100, "name": "freshclam", "cmdline": ["/usr/bin/freshclam", "-d"]}
+    active_proc = MagicMock()
+    active_proc.info = {"pid": 200, "name": "freshclam", "cmdline": ["/usr/bin/freshclam", "--stdout"]}
+
+    with patch("psutil.process_iter", return_value=[daemon_proc, active_proc]):
+        ok, msg = ClamUpdater.stop_external_update()
+
+    assert ok is True
+    assert "1" in msg
+    active_proc.terminate.assert_called_once()
+    daemon_proc.terminate.assert_not_called()

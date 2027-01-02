@@ -561,7 +561,7 @@ def test_tkinter_app_background_update_disables_button_and_shows_updating():
 
     app._poll_background_updater()
     assert app._bg_updating is True
-    app.btn_update_sig.config.assert_called_with(text="Update Running...", state=tk_app_mod.tk.DISABLED)
+    app.btn_update_sig.config.assert_called_with(text="Cancel Update", state=tk_app_mod.tk.NORMAL)
     app.val_sig.config.assert_called_with(text="Updating (In Progress)...", foreground="#d97706")
 
     # Once background updater finishes, state restores cleanly
@@ -593,7 +593,7 @@ def test_tkinter_app_lock_conflict_shows_info_not_error():
         mock_info.assert_called_once()
         mock_err.assert_not_called()
         assert "Already Running" in mock_info.call_args[0][0]
-        app.btn_update_sig.config.assert_called_with(text="Update Running...", state=tk_app_mod.tk.DISABLED)
+        app.btn_update_sig.config.assert_called_with(text="Cancel Update", state=tk_app_mod.tk.NORMAL)
 
 
 def test_tkinter_app_background_update_streams_freshclam_log():
@@ -624,6 +624,38 @@ def test_tkinter_app_background_update_streams_freshclam_log():
     assert any("currently running" in ln for ln in logged)
     assert logged.count("Downloading main.cvd...") == 1
     assert "main.cvd updated (version: 62)" in logged
+
+
+def test_tkinter_app_cancel_update_controls():
+    """Single state-aware button starts update when idle and cancels when running."""
+    mock_root = MagicMock()
+    app, _, _, _, mock_updater = _create_test_app(mock_root)
+    app.val_sig = MagicMock()
+    app.val_db_status = MagicMock()
+    app.btn_update_sig = MagicMock()
+
+    # 1. Idle -> starts update
+    app.is_updating = False
+    app._bg_updating = False
+    with patch.object(app, "_start_signature_update") as mock_start:
+        app._on_signature_button_clicked()
+        mock_start.assert_called_once()
+
+    # 2. In-app update running -> cancels via same button
+    app.is_updating = True
+    app._bg_updating = False
+    app._on_signature_button_clicked()
+    mock_updater.cancel.assert_called_once()
+
+    # 3. External update running -> stops external process via same button
+    app.is_updating = False
+    app._bg_updating = True
+    mock_updater.stop_external_update.return_value = (True, "Stopped 1 process.")
+    with patch.object(app, "_show_info") as mock_info:
+        app._on_signature_button_clicked()
+        mock_updater.stop_external_update.assert_called_once()
+        mock_info.assert_called_once()
+        assert app._bg_updating is False
 
 
 def test_tkinter_app_launch_scan_missing_signatures():

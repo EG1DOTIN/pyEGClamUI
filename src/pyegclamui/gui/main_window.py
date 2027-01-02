@@ -99,12 +99,14 @@ class StatusRefreshWorker(QThread):
             audit = self.detector.inspect()
             is_recent, db_status_msg = self.updater.is_database_recent()
             bg_updating = bool(self.updater.is_update_in_progress()[0])
+            cooldown_until = self.updater.get_freshclam_cooldown()
             d_status = self.service_mgr.get_status()
             self.status_ready.emit({
                 "audit": audit,
                 "is_recent": is_recent,
                 "db_status_msg": db_status_msg,
                 "bg_updating": bg_updating,
+                "cooldown_until": cooldown_until,
                 "d_status": d_status,
             })
         except Exception as e:
@@ -462,12 +464,14 @@ class MainWindow(QMainWindow):
             audit = self.detector.inspect()
             is_recent, db_status_msg = self.updater.is_database_recent()
             bg_updating = bool(self.updater.is_update_in_progress()[0])
+            cooldown_until = self.updater.get_freshclam_cooldown()
             d_status = self.service_mgr.get_status()
             self._apply_status_data({
                 "audit": audit,
                 "is_recent": is_recent,
                 "db_status_msg": db_status_msg,
                 "bg_updating": bg_updating,
+                "cooldown_until": cooldown_until,
                 "d_status": d_status,
             })
             return
@@ -505,6 +509,7 @@ class MainWindow(QMainWindow):
         is_recent = data.get("is_recent", False)
         db_status_msg = data.get("db_status_msg", "Unknown")
         bg_updating = bool(data.get("bg_updating", False))
+        cooldown_until = data.get("cooldown_until")
         self.lbl_db_ver.setText(f"Signature Database: {db_status_msg}")
 
         # Update ClamD daemon acceleration card & badge
@@ -552,9 +557,21 @@ class MainWindow(QMainWindow):
             self.banner_title.setStyleSheet("color: #eab308; border: none; background: transparent;")
             self.banner_sub.setText("ClamAV's background updater (freshclam) is currently downloading definitions.")
             self.banner_icon_lbl.setPixmap(IconFactory.get_pixmap("shield_warn", "#eab308", 64))
+            self._set_update_button_style(is_danger=True)
+            self.update_btn.setText("Cancel Update")
+            self.update_btn.setEnabled(True)
+            self.update_btn.setIcon(IconFactory.get_icon("stop", "#ffffff", 14))
+            self.update_btn.setIconSize(QSize(14, 14))
+        elif cooldown_until:
+            self._update_banner_style("#854d0e")
+            self.banner_title.setText("Signature Update on Cool-down")
+            self.banner_title.setStyleSheet("color: #eab308; border: none; background: transparent;")
+            self.banner_sub.setText(
+                f"ClamAV CDN rate limit active until {cooldown_until}. Avoid retrying early."
+            )
+            self.banner_icon_lbl.setPixmap(IconFactory.get_pixmap("shield_warn", "#eab308", 64))
             self._set_update_button_style(is_danger=False)
-            self.update_btn.setText("Update Running...")
-            self.update_btn.setEnabled(False)
+            self.update_btn.setText("Check for Updates")
             self.update_btn.setIcon(IconFactory.get_icon("refresh", "#ffffff", 14))
             self.update_btn.setIconSize(QSize(14, 14))
         elif not guard_active or not is_recent or not auto_updates:
@@ -1835,6 +1852,15 @@ class MainWindow(QMainWindow):
         audit = self.detector.inspect()
         if not audit.get("ready"):
             self.on_reconfigure_engine_clicked()
+            return
+
+        if self.update_btn.text() == "Cancel Update":
+            ok, msg = self.updater.stop_external_update()
+            if ok:
+                QMessageBox.information(self, "Update Cancelled", msg)
+            else:
+                QMessageBox.warning(self, "Cancel Background Update", msg)
+            self.refresh_status(force=True)
             return
 
         if not self.guard.is_active and "Enable" in self.update_btn.text():

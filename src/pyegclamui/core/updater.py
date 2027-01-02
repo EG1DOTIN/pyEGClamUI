@@ -27,12 +27,23 @@ class ClamUpdater:
         self.detector = ClamEngineDetector()
         self.config = Config.get_instance()
         self.current_process: Optional[subprocess.Popen] = None
+        self._cancelled = False
 
     @staticmethod
-    def is_update_in_progress() -> Tuple[bool, str]:
+    def _is_daemon_cmdline(cmdline: list[str]) -> bool:
+        """Returns True if a freshclam command line runs as a resident daemon (-d/--daemon)."""
+        return any(
+            arg == "-d" or arg == "--daemon" or arg.startswith("--daemon=")
+            for arg in cmdline
+        )
+
+    @classmethod
+    def is_update_in_progress(cls) -> Tuple[bool, str]:
         """
-        Detects whether a freshclam updater process is currently running anywhere
-        on the system (Linux, macOS, Windows).
+        Detects whether an active (non-daemon) freshclam update process is running
+        anywhere on the system (Linux, macOS, Windows).
+        Sleeping resident daemons (`freshclam -d`) are ignored so the UI does not stay
+        permanently locked in 'Updating...' state.
         Returns: (is_running, reason)
         """
         try:
@@ -45,18 +56,86 @@ class ClamUpdater:
                     if pid == os.getpid():
                         continue
                     name = (info.get("name") or "").strip().lower()
-                    if name in ("freshclam", "freshclam.exe"):
+                    cmdline = [str(a) for a in (info.get("cmdline") or [])]
+                    first_bin = Path(cmdline[0]).name.lower() if cmdline else ""
+                    if name in ("freshclam", "freshclam.exe") or first_bin in (
+                        "freshclam",
+                        "freshclam.exe",
+                    ):
+                        if cls._is_daemon_cmdline(cmdline):
+                            continue
                         return True, "freshclam is currently running in the background"
-                    cmdline = info.get("cmdline") or []
-                    if cmdline:
-                        first_bin = Path(str(cmdline[0])).name.lower()
-                        if first_bin in ("freshclam", "freshclam.exe"):
-                            return True, "freshclam is currently running in the background"
                 except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, OSError):
                     continue
         except Exception:
             pass
         return False, ""
+
+    @classmethod
+    def has_freshclam_daemon(cls) -> bool:
+        """Returns True if a resident freshclam daemon (`-d`) is active."""
+        try:
+            import psutil
+
+            for proc in psutil.process_iter(["pid", "name", "cmdline"]):
+                try:
+                    info = proc.info
+                    name = (info.get("name") or "").strip().lower()
+                    cmdline = [str(a) for a in (info.get("cmdline") or [])]
+                    first_bin = Path(cmdline[0]).name.lower() if cmdline else ""
+                    if (
+                        name in ("freshclam", "freshclam.exe")
+                        or first_bin in ("freshclam", "freshclam.exe")
+                    ) and cls._is_daemon_cmdline(cmdline):
+                        return True
+                except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, OSError):
+                    continue
+        except Exception:
+            pass
+        return False
+
+    @classmethod
+    def stop_external_update(cls) -> Tuple[bool, str]:
+        """
+        Cancels any active (non-daemon) external freshclam update process.
+        Returns: (stopped, status_message)
+        """
+        try:
+            import psutil
+
+            found = 0
+            denied = False
+            for proc in psutil.process_iter(["pid", "name", "cmdline"]):
+                try:
+                    info = proc.info
+                    if info.get("pid") == os.getpid():
+                        continue
+                    name = (info.get("name") or "").strip().lower()
+                    cmdline = [str(a) for a in (info.get("cmdline") or [])]
+                    first_bin = Path(cmdline[0]).name.lower() if cmdline else ""
+                    if (
+                        name in ("freshclam", "freshclam.exe")
+                        or first_bin in ("freshclam", "freshclam.exe")
+                    ) and not cls._is_daemon_cmdline(cmdline):
+                        found += 1
+                        proc.terminate()
+                except psutil.AccessDenied:
+                    denied = True
+                except (psutil.NoSuchProcess, psutil.ZombieProcess, OSError):
+                    continue
+
+            if denied:
+                hint = (
+                    "sudo pkill freshclam"
+                    if not sys.platform == "win32"
+                    else "Stop freshclam.exe from Task Manager (Run as Administrator)"
+                )
+                return False, f"Administrator rights needed to stop background updater.\nRun: {hint}"
+            if found > 0:
+                return True, f"Stopped {found} running freshclam update process(es)."
+            return True, "No active freshclam update process was running."
+        except Exception as e:
+            return False, f"Could not stop background updater: {e}"
 
     @staticmethod
     def get_freshclam_log_candidates() -> list[Path]:
@@ -101,6 +180,30 @@ class ClamUpdater:
                 return candidate, []
         return None, []
 
+    @classmethod
+    def get_freshclam_cooldown(cls) -> Optional[str]:
+        """
+        Parses the tail of freshclam.log for an active CDN rate-limit cool-down.
+        Returns the expiry timestamp string (e.g. '2027-01-02 22:25:34') if still
+        in the future, otherwise None.
+        """
+        import re
+
+        _, lines = cls.read_recent_freshclam_log(max_lines=40)
+        pattern = re.compile(r"cool-down until after:\s*(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2})", re.I)
+        for line in reversed(lines):
+            match = pattern.search(line)
+            if match:
+                ts_str = " ".join(match.group(1).split())
+                try:
+                    expiry = datetime.strptime(ts_str, "%Y-%m-%d %H:%M:%S")
+                    if expiry > datetime.now():
+                        return ts_str
+                except ValueError:
+                    return None
+                return None
+        return None
+
     def is_database_recent(self, max_days: int = 7) -> Tuple[bool, str]:
         """
         Checks if the virus signature database is recent.
@@ -113,6 +216,10 @@ class ClamUpdater:
         running, _ = self.is_update_in_progress()
         if running:
             return False, "Updating in background (freshclam running)..."
+
+        cooldown = self.get_freshclam_cooldown()
+        if cooldown:
+            return False, f"Rate-limited (cool-down until {cooldown})"
 
         date_str = info.get("db_date", "")
         if date_str == "Run FreshClam" or not info.get("has_signatures", True):
@@ -147,6 +254,7 @@ class ClamUpdater:
         Executes freshclam to download the latest virus definitions.
         Handles return codes: 0 = updated, 1 = already up-to-date, other = failed.
         """
+        self._cancelled = False
         freshclam = self.detector.get_freshclam_path()
         if not freshclam:
             msg = "freshclam executable not found. Please install ClamAV."
@@ -204,6 +312,12 @@ class ClamUpdater:
         try:
             return_code, full_log = self._execute_freshclam(cmd, on_line=on_line)
 
+            if self._cancelled:
+                msg = "Signature update cancelled by user."
+                if on_finished:
+                    on_finished(False, msg)
+                return False, msg
+
             # Ubuntu/Debian AppArmor confines /usr/bin/freshclam to /etc/clamav/freshclam.conf
             # and /var/lib/clamav/, blocking user-dir configs under ~/.config/.
             combined_lower = "\n".join(full_log).lower()
@@ -229,6 +343,11 @@ class ClamUpdater:
                     sys_rc, sys_log = self._execute_freshclam(
                         [pkexec, freshclam, "--stdout"], on_line=on_line
                     )
+                    if self._cancelled:
+                        msg = "Signature update cancelled by user."
+                        if on_finished:
+                            on_finished(False, msg)
+                        return False, msg
                     if sys_rc in (0, 1):
                         return_code, full_log = sys_rc, sys_log
                     elif sys_rc in (126, 127):
@@ -334,6 +453,7 @@ class ClamUpdater:
 
     def cancel(self):
         """Terminates active freshclam update process if running."""
+        self._cancelled = True
         if self.current_process and self.current_process.poll() is None:
             try:
                 self.current_process.terminate()

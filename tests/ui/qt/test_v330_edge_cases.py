@@ -642,7 +642,7 @@ def test_issue_dialog_closed_flag_prevents_emit_crash(qapp):
     assert dlg._closed is True
 
 
-def test_main_window_disables_update_button_when_bg_freshclam_running(qapp):
+def test_main_window_shows_cancel_button_when_bg_freshclam_running(qapp):
     win = MainWindow()
     try:
         win._apply_status_data({
@@ -650,19 +650,25 @@ def test_main_window_disables_update_button_when_bg_freshclam_running(qapp):
             "is_recent": False,
             "db_status_msg": "Updating in background (freshclam running)...",
             "bg_updating": True,
+            "cooldown_until": None,
             "d_status": {"online": False, "description": ""},
         })
         assert win.banner_title.text() == "Updating Virus Signatures..."
-        assert win.update_btn.text() == "Update Running..."
-        assert win.update_btn.isEnabled() is False
+        assert win.update_btn.text() == "Cancel Update"
+        assert win.update_btn.isEnabled() is True
 
+        # Cool-down state shows clear banner
         win._apply_status_data({
             "audit": {"ready": True, "clamscan_path": "/usr/bin/clamscan", "version": {"clamav_version": "ClamAV 1.4.0"}},
-            "is_recent": True,
-            "db_status_msg": "Up to date (Version 28228)",
+            "is_recent": False,
+            "db_status_msg": "Rate-limited (cool-down until 2099-01-01 00:00:00)",
             "bg_updating": False,
+            "cooldown_until": "2099-01-01 00:00:00",
             "d_status": {"online": False, "description": ""},
         })
+        assert win.banner_title.text() == "Signature Update on Cool-down"
+        assert "2099-01-01 00:00:00" in win.banner_sub.text()
+        assert win.update_btn.text() == "Check for Updates"
         assert win.update_btn.isEnabled() is True
     finally:
         win.close()

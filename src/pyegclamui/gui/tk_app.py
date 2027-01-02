@@ -342,10 +342,9 @@ class TkinterApp:
         )
         self.val_db_status.grid(row=1, column=1, sticky=tk.W, padx=6, pady=4)
 
-        btn_text = "Update Running..." if self._bg_updating else "Update Virus Signatures Now"
-        btn_state = tk.DISABLED if self._bg_updating else tk.NORMAL
+        btn_text = "Cancel Update" if self._bg_updating else "Update Virus Signatures Now"
         self.btn_update_sig = ttk.Button(
-            top_frame, text=btn_text, command=self._start_signature_update, state=btn_state
+            top_frame, text=btn_text, command=self._on_signature_button_clicked
         )
         self.btn_update_sig.grid(row=2, column=0, columnspan=2, sticky=tk.W, padx=6, pady=8)
 
@@ -561,10 +560,18 @@ class TkinterApp:
     # Maintenance & Signatures
     # --------------------------------------------------------------------------
     def _apply_signature_ui_state(self, is_updating: bool):
-        """Synchronizes header label, DB status, and Update button across all platforms."""
+        """Synchronizes header label, DB status, Update and Cancel buttons across platforms."""
+        cooldown = None
+        if not is_updating and hasattr(self, "updater") and self.updater:
+            try:
+                cd_val = self.updater.get_freshclam_cooldown()
+                cooldown = cd_val if isinstance(cd_val, str) and cd_val else None
+            except Exception:
+                cooldown = None
+
         if hasattr(self, "btn_update_sig"):
             if is_updating:
-                self.btn_update_sig.config(text="Update Running...", state=tk.DISABLED)
+                self.btn_update_sig.config(text="Cancel Update", state=tk.NORMAL)
             else:
                 self.btn_update_sig.config(text="Update Virus Signatures Now", state=tk.NORMAL)
 
@@ -583,6 +590,9 @@ class TkinterApp:
         if hasattr(self, "val_sig") and hasattr(self, "detector") and self.detector:
             if is_updating:
                 self.val_sig.config(text="Updating (In Progress)...", foreground="#d97706")
+            elif cooldown:
+                short_ts = cooldown.split()[-1][:5]
+                self.val_sig.config(text=f"Cool-down (until {short_ts})", foreground="#d97706")
             else:
                 has_sigs = self.detector.has_virus_signatures()
                 ver_info = self.detector.get_engine_version()
@@ -591,6 +601,29 @@ class TkinterApp:
                 self.val_sig.config(
                     text=sig_str, foreground="#16a34a" if has_sigs else "#dc2626"
                 )
+
+    def _on_signature_button_clicked(self):
+        """Single state-aware button handler: starts update when idle, cancels when running."""
+        if getattr(self, "is_updating", False) or getattr(self, "_bg_updating", False):
+            self._cancel_signature_update()
+        else:
+            self._start_signature_update()
+
+    def _cancel_signature_update(self):
+        """Cancels an in-app or external freshclam signature update."""
+        if getattr(self, "is_updating", False):
+            self._log_maint("[*] Cancelling signature update...")
+            self.updater.cancel()
+            return
+        if getattr(self, "_bg_updating", False):
+            ok, msg = self.updater.stop_external_update()
+            self._log_maint(f"[{'+' if ok else '!'}] {msg}")
+            if ok:
+                self._bg_updating = False
+                self._apply_signature_ui_state(is_updating=False)
+                self._show_info("Update Cancelled", msg)
+            else:
+                self._show_warning("Cancel Background Update", msg)
 
     def _show_background_update_output(self, initial: bool = False):
         """Displays live tail lines from the system freshclam log while daemon runs."""
@@ -684,10 +717,24 @@ class TkinterApp:
                 "Update Already Running",
                 "ClamAV's background updater (freshclam)\n"
                 "is already running.\n\n"
-                "The button will re-enable automatically\n"
-                "when the update finishes.",
+                "Use 'Cancel Update' to stop it, or wait\n"
+                "for it to finish automatically.",
             )
             return
+
+        # Warn before retrying during an active CDN cool-down
+        try:
+            cd_val = self.updater.get_freshclam_cooldown()
+            if isinstance(cd_val, str) and cd_val:
+                proceed = self._ask_yes_no(
+                    "Rate Limit Cool-down Active",
+                    f"ClamAV CDN rate-limit is active until:\n{cd_val}\n\n"
+                    "Retrying early may extend the cool-down.\nContinue anyway?",
+                )
+                if not proceed:
+                    return
+        except Exception:
+            pass
 
         self.is_updating = True
         self._apply_signature_ui_state(is_updating=True)
@@ -838,6 +885,7 @@ class TkinterApp:
                 elif ev_type == "update_done":
                     update_ok = bool(msg[2]) if len(msg) > 2 else True
                     detail_msg = msg[1]
+                    is_cancelled = not update_ok and "cancelled by user" in detail_msg.lower()
                     is_already_running = (
                         not update_ok
                         and (
@@ -873,6 +921,8 @@ class TkinterApp:
                             )
                         if update_ok:
                             self._show_info("Signatures Updated", detail_msg)
+                        elif is_cancelled:
+                            self._show_info("Update Cancelled", detail_msg)
                         else:
                             self._show_error("Signature Update Failed", detail_msg)
 
