@@ -58,6 +58,49 @@ class ClamUpdater:
             pass
         return False, ""
 
+    @staticmethod
+    def get_freshclam_log_candidates() -> list[Path]:
+        """Returns common freshclam log locations for Linux, macOS, and Windows."""
+        if sys.platform == "win32":
+            return [
+                Path("C:/ProgramData/ClamAV/freshclam.log"),
+                Path("C:/Program Files/ClamAV/freshclam.log"),
+                AppPaths.get_logs_dir() / "freshclam.log",
+            ]
+        if sys.platform == "darwin":
+            return [
+                Path("/opt/homebrew/var/log/clamav/freshclam.log"),
+                Path("/usr/local/var/log/clamav/freshclam.log"),
+                Path("/var/log/clamav/freshclam.log"),
+            ]
+        return [
+            Path("/var/log/clamav/freshclam.log"),
+            Path("/var/log/freshclam.log"),
+        ]
+
+    @classmethod
+    def read_recent_freshclam_log(cls, max_lines: int = 30) -> Tuple[Optional[Path], list[str]]:
+        """
+        Safely reads the tail of the system freshclam log (max 16 KB) so the UI can
+        display progress when an external freshclam daemon is already running.
+        Returns: (log_path_or_none, recent_nonempty_lines)
+        """
+        for candidate in cls.get_freshclam_log_candidates():
+            try:
+                if not candidate.is_file():
+                    continue
+                size = candidate.stat().st_size
+                read_bytes = min(size, 16384)
+                with open(candidate, "rb") as f:
+                    if size > read_bytes:
+                        f.seek(size - read_bytes)
+                    raw = f.read(read_bytes).decode("utf-8", errors="replace")
+                lines = [ln.strip() for ln in raw.splitlines() if ln.strip()]
+                return candidate, lines[-max_lines:]
+            except (PermissionError, OSError):
+                return candidate, []
+        return None, []
+
     def is_database_recent(self, max_days: int = 7) -> Tuple[bool, str]:
         """
         Checks if the virus signature database is recent.

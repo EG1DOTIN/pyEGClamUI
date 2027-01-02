@@ -93,6 +93,7 @@ class TkinterApp:
         self.is_scanning = False
         self.is_updating = False
         self._bg_updating = False
+        self._last_bg_log_lines: list[str] = []
         self._last_update_poll: float = 0.0
         self.scan_start_time: float = 0.0
         self.scanned_count: int = 0
@@ -358,6 +359,9 @@ class TkinterApp:
         m_scroll.pack(side=tk.RIGHT, fill=tk.Y)
         self.txt_maint.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
+        if self._bg_updating:
+            self._show_background_update_output(initial=True)
+
     def _build_status_footer(self):
         """Footer providing feedback status."""
         self.footer_frame = ttk.Frame(self.root, padding=(12, 4))
@@ -588,6 +592,53 @@ class TkinterApp:
                     text=sig_str, foreground="#16a34a" if has_sigs else "#dc2626"
                 )
 
+    def _show_background_update_output(self, initial: bool = False):
+        """Displays live tail lines from the system freshclam log while daemon runs."""
+        if not hasattr(self, "txt_maint"):
+            return
+        log_path: Optional[Path] = None
+        lines: list[str] = []
+        try:
+            res = self.updater.read_recent_freshclam_log(max_lines=30)
+            if isinstance(res, tuple) and len(res) == 2:
+                log_path, lines = res
+        except Exception:
+            pass
+
+        if initial:
+            self._last_bg_log_lines = []
+            self._log_maint("[*] ClamAV's background updater (freshclam) is currently running.")
+            if lines:
+                self._log_maint(f"[*] Showing recent log entries from {log_path}:")
+                for ln in lines:
+                    self._log_maint(ln)
+                self._last_bg_log_lines = list(lines)
+            elif log_path:
+                self._log_maint(
+                    f"[*] Log file {log_path} is not readable by this user. "
+                    "The button will re-enable automatically once the update finishes."
+                )
+                if sys.platform.startswith("linux"):
+                    self._log_maint(f"[*] To watch live progress in terminal: sudo tail -f {log_path}")
+            else:
+                self._log_maint(
+                    "[*] Waiting for background updater to finish. "
+                    "The Update button will re-enable automatically when complete."
+                )
+            return
+
+        if lines and lines != getattr(self, "_last_bg_log_lines", []):
+            prev = getattr(self, "_last_bg_log_lines", [])
+            if prev and prev[-1] in lines:
+                # Append only lines after the last seen entry
+                last_idx = len(lines) - 1 - lines[::-1].index(prev[-1])
+                new_lines = lines[last_idx + 1:]
+            else:
+                new_lines = lines
+            for ln in new_lines:
+                self._log_maint(ln)
+            self._last_bg_log_lines = list(lines)
+
     def _poll_background_updater(self):
         """Periodically checks if an external freshclam process started or finished."""
         if getattr(self, "is_updating", False):
@@ -605,9 +656,17 @@ class TkinterApp:
         prev_bg = bool(getattr(self, "_bg_updating", False))
         if bg_now != prev_bg:
             self._bg_updating = bg_now
-            if not bg_now and hasattr(self, "detector") and self.detector:
-                self.detector.invalidate_cache()
-            self._apply_signature_ui_state(is_updating=bg_now)
+            if bg_now:
+                self._apply_signature_ui_state(is_updating=True)
+                self._show_background_update_output(initial=True)
+            else:
+                self._last_bg_log_lines = []
+                if hasattr(self, "detector") and self.detector:
+                    self.detector.invalidate_cache()
+                self._apply_signature_ui_state(is_updating=False)
+                self._log_maint("[+] Background updater (freshclam) finished. Status refreshed.")
+        elif bg_now:
+            self._show_background_update_output(initial=False)
 
     def _start_signature_update(self):
         if self.is_updating:

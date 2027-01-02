@@ -179,3 +179,23 @@ def test_updater_detects_running_freshclam_cross_platform():
         ok, run_msg = updater.run_update()
         assert ok is False
         assert "already running" in run_msg.lower()
+
+
+def test_updater_read_recent_freshclam_log(tmp_path):
+    """Tail reader returns the last N non-empty lines and handles missing files."""
+    from unittest.mock import patch
+
+    log_file = tmp_path / "freshclam.log"
+    log_file.write_text("\n".join(f"line {i}" for i in range(10)) + "\n\n", encoding="utf-8")
+
+    with patch.object(ClamUpdater, "get_freshclam_log_candidates", return_value=[log_file]):
+        path, lines = ClamUpdater.read_recent_freshclam_log(max_lines=3)
+    assert path == log_file
+    assert lines == ["line 7", "line 8", "line 9"]
+
+    with patch.object(
+        ClamUpdater, "get_freshclam_log_candidates", return_value=[tmp_path / "missing.log"]
+    ):
+        path, lines = ClamUpdater.read_recent_freshclam_log()
+    assert path is None
+    assert lines == []

@@ -596,6 +596,36 @@ def test_tkinter_app_lock_conflict_shows_info_not_error():
         app.btn_update_sig.config.assert_called_with(text="Update Running...", state=tk_app_mod.tk.DISABLED)
 
 
+def test_tkinter_app_background_update_streams_freshclam_log():
+    """Streams recent and newly appended freshclam.log lines into Maintenance Output Stream."""
+    from pathlib import Path
+
+    mock_root = MagicMock()
+    app, _, _, _, mock_updater = _create_test_app(mock_root)
+    app.val_sig = MagicMock()
+    app.val_db_status = MagicMock()
+    app.btn_update_sig = MagicMock()
+    mock_updater.is_update_in_progress.return_value = (True, "freshclam running")
+    mock_updater.read_recent_freshclam_log.return_value = (
+        Path("/var/log/clamav/freshclam.log"),
+        ["Downloading main.cvd..."],
+    )
+
+    logged = []
+    with patch.object(app, "_log_maint", side_effect=logged.append):
+        app._poll_background_updater()
+        # Next poll appends only the new line
+        mock_updater.read_recent_freshclam_log.return_value = (
+            Path("/var/log/clamav/freshclam.log"),
+            ["Downloading main.cvd...", "main.cvd updated (version: 62)"],
+        )
+        app._poll_background_updater()
+
+    assert any("currently running" in ln for ln in logged)
+    assert logged.count("Downloading main.cvd...") == 1
+    assert "main.cvd updated (version: 62)" in logged
+
+
 def test_tkinter_app_launch_scan_missing_signatures():
     """Regression test: missing signatures switches to tab_maintenance and calls _start_signature_update."""
     mock_root = MagicMock()
