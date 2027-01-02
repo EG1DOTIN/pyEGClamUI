@@ -642,6 +642,32 @@ def test_issue_dialog_closed_flag_prevents_emit_crash(qapp):
     assert dlg._closed is True
 
 
+def test_main_window_disables_update_button_when_bg_freshclam_running(qapp):
+    win = MainWindow()
+    try:
+        win._apply_status_data({
+            "audit": {"ready": True, "clamscan_path": "/usr/bin/clamscan", "version": {"clamav_version": "ClamAV 1.4.0"}},
+            "is_recent": False,
+            "db_status_msg": "Updating in background (freshclam running)...",
+            "bg_updating": True,
+            "d_status": {"online": False, "description": ""},
+        })
+        assert win.banner_title.text() == "Updating Virus Signatures..."
+        assert win.update_btn.text() == "Update Running..."
+        assert win.update_btn.isEnabled() is False
+
+        win._apply_status_data({
+            "audit": {"ready": True, "clamscan_path": "/usr/bin/clamscan", "version": {"clamav_version": "ClamAV 1.4.0"}},
+            "is_recent": True,
+            "db_status_msg": "Up to date (Version 28228)",
+            "bg_updating": False,
+            "d_status": {"online": False, "description": ""},
+        })
+        assert win.update_btn.isEnabled() is True
+    finally:
+        win.close()
+
+
 def test_tk_app_update_done_failure_and_close_cancel():
     app = TkinterApp.__new__(TkinterApp)
     app.event_queue = __import__("queue").Queue()

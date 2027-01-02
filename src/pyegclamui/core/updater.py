@@ -28,6 +28,36 @@ class ClamUpdater:
         self.config = Config.get_instance()
         self.current_process: Optional[subprocess.Popen] = None
 
+    @staticmethod
+    def is_update_in_progress() -> Tuple[bool, str]:
+        """
+        Detects whether a freshclam updater process is currently running anywhere
+        on the system (Linux, macOS, Windows).
+        Returns: (is_running, reason)
+        """
+        try:
+            import psutil
+
+            for proc in psutil.process_iter(["pid", "name", "cmdline"]):
+                try:
+                    info = proc.info
+                    pid = info.get("pid")
+                    if pid == os.getpid():
+                        continue
+                    name = (info.get("name") or "").strip().lower()
+                    if name in ("freshclam", "freshclam.exe"):
+                        return True, "freshclam is currently running in the background"
+                    cmdline = info.get("cmdline") or []
+                    if cmdline:
+                        first_bin = Path(str(cmdline[0])).name.lower()
+                        if first_bin in ("freshclam", "freshclam.exe"):
+                            return True, "freshclam is currently running in the background"
+                except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, OSError):
+                    continue
+        except Exception:
+            pass
+        return False, ""
+
     def is_database_recent(self, max_days: int = 7) -> Tuple[bool, str]:
         """
         Checks if the virus signature database is recent.
@@ -36,6 +66,10 @@ class ClamUpdater:
         info = self.detector.get_engine_version()
         if not info.get("installed"):
             return False, "ClamAV engine not installed"
+
+        running, _ = self.is_update_in_progress()
+        if running:
+            return False, "Updating in background (freshclam running)..."
 
         date_str = info.get("db_date", "")
         if date_str == "Run FreshClam" or not info.get("has_signatures", True):
@@ -73,6 +107,16 @@ class ClamUpdater:
         freshclam = self.detector.get_freshclam_path()
         if not freshclam:
             msg = "freshclam executable not found. Please install ClamAV."
+            if on_finished:
+                on_finished(False, msg)
+            return False, msg
+
+        bg_running, _ = self.is_update_in_progress()
+        if bg_running:
+            msg = (
+                "ClamAV's background updater (freshclam) is already running.\n"
+                "Please wait a moment for it to finish."
+            )
             if on_finished:
                 on_finished(False, msg)
             return False, msg
@@ -229,8 +273,10 @@ class ClamUpdater:
         joined_lower = "\n".join(log_lines).lower()
         if "locked by another process" in joined_lower or "already running" in joined_lower:
             return (
-                "ClamAV's background updater (clamav-freshclam) is currently running. "
-                "Wait a moment or run 'sudo systemctl restart clamav-freshclam'."
+                "ClamAV's background updater (clamav-freshclam)\n"
+                "is already running.\n"
+                "Please wait a moment or run:\n"
+                "sudo systemctl restart clamav-freshclam"
             )
         error_lines = [ln for ln in log_lines if "ERROR:" in ln or "error:" in ln.lower()]
         if error_lines:

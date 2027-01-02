@@ -98,11 +98,13 @@ class StatusRefreshWorker(QThread):
         try:
             audit = self.detector.inspect()
             is_recent, db_status_msg = self.updater.is_database_recent()
+            bg_updating = bool(self.updater.is_update_in_progress()[0])
             d_status = self.service_mgr.get_status()
             self.status_ready.emit({
                 "audit": audit,
                 "is_recent": is_recent,
                 "db_status_msg": db_status_msg,
+                "bg_updating": bg_updating,
                 "d_status": d_status,
             })
         except Exception as e:
@@ -459,11 +461,13 @@ class MainWindow(QMainWindow):
         if sync or "pytest" in sys.modules:
             audit = self.detector.inspect()
             is_recent, db_status_msg = self.updater.is_database_recent()
+            bg_updating = bool(self.updater.is_update_in_progress()[0])
             d_status = self.service_mgr.get_status()
             self._apply_status_data({
                 "audit": audit,
                 "is_recent": is_recent,
                 "db_status_msg": db_status_msg,
+                "bg_updating": bg_updating,
                 "d_status": d_status,
             })
             return
@@ -500,6 +504,7 @@ class MainWindow(QMainWindow):
 
         is_recent = data.get("is_recent", False)
         db_status_msg = data.get("db_status_msg", "Unknown")
+        bg_updating = bool(data.get("bg_updating", False))
         self.lbl_db_ver.setText(f"Signature Database: {db_status_msg}")
 
         # Update ClamD daemon acceleration card & badge
@@ -530,6 +535,7 @@ class MainWindow(QMainWindow):
         auto_updates = bool(self.config.get("preferences", "auto_updates", default=True))
 
         # Dynamic 3-Tier Banner Matrix
+        self.update_btn.setEnabled(True)
         if not engine_ready:
             self._update_banner_style("#991b1b")
             self.banner_title.setText("Engine Not Detected")
@@ -539,6 +545,17 @@ class MainWindow(QMainWindow):
             self.update_btn.setText("Configure Engine...")
             self._set_update_button_style(is_danger=True)
             self.update_btn.setIcon(IconFactory.get_icon("browse", "#ffffff", 14))
+            self.update_btn.setIconSize(QSize(14, 14))
+        elif bg_updating:
+            self._update_banner_style("#854d0e")
+            self.banner_title.setText("Updating Virus Signatures...")
+            self.banner_title.setStyleSheet("color: #eab308; border: none; background: transparent;")
+            self.banner_sub.setText("ClamAV's background updater (freshclam) is currently downloading definitions.")
+            self.banner_icon_lbl.setPixmap(IconFactory.get_pixmap("shield_warn", "#eab308", 64))
+            self._set_update_button_style(is_danger=False)
+            self.update_btn.setText("Update Running...")
+            self.update_btn.setEnabled(False)
+            self.update_btn.setIcon(IconFactory.get_icon("refresh", "#ffffff", 14))
             self.update_btn.setIconSize(QSize(14, 14))
         elif not guard_active or not is_recent or not auto_updates:
             self._update_banner_style("#854d0e")

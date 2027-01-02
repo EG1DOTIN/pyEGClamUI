@@ -149,3 +149,33 @@ def test_updater_format_failure_lock_and_specific_error():
         2, ["ERROR: Can't download main.cvd from database.clamav.net"]
     )
     assert "internet connectivity" in net_msg.lower()
+
+
+def test_updater_detects_running_freshclam_cross_platform():
+    """When freshclam is running, status reports updating and run_update short-circuits."""
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    updater = ClamUpdater()
+    updater.detector.get_freshclam_path = lambda: "/usr/bin/freshclam"
+    updater.detector.get_engine_version = lambda: {
+        "installed": True,
+        "clamav_version": "ClamAV 0.103.8",
+        "db_version": "Missing (Update Required)",
+        "db_date": "Run FreshClam",
+        "has_signatures": False,
+    }
+    fake_proc = SimpleNamespace(info={"pid": 99999, "name": "freshclam", "cmdline": ["/usr/bin/freshclam", "-d"]})
+    with patch("psutil.process_iter", return_value=[fake_proc]):
+        running, reason = ClamUpdater.is_update_in_progress()
+        assert running is True
+        assert "freshclam" in reason
+
+        is_recent, msg = updater.is_database_recent()
+        assert is_recent is False
+        assert "Updating in background" in msg
+        assert "Missing" not in msg
+
+        ok, run_msg = updater.run_update()
+        assert ok is False
+        assert "already running" in run_msg.lower()

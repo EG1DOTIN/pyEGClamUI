@@ -301,7 +301,9 @@ def test_tkinter_app_signature_update_events():
     app._log_maint.assert_any_call("Downloading daily.cvd...")
     app._log_maint.assert_any_call("Virus definitions up to date!")
     assert app.is_updating is False
-    app.btn_update_sig.config.assert_called_with(state=tk_app_mod.tk.NORMAL)
+    app.btn_update_sig.config.assert_called_with(
+        text="Update Virus Signatures Now", state=tk_app_mod.tk.NORMAL
+    )
     app._show_info.assert_called_once_with(
         "Signatures Updated", "Virus definitions up to date!"
     )
@@ -546,6 +548,52 @@ def test_tkinter_app_update_done_refreshes_header_signature_label():
 
     mock_detector.invalidate_cache.assert_called_once()
     app.val_sig.config.assert_called_once_with(text="Active (v28228)", foreground="#16a34a")
+
+
+def test_tkinter_app_background_update_disables_button_and_shows_updating():
+    """When freshclam is running in background, header says Updating and button is disabled."""
+    mock_root = MagicMock()
+    app, mock_detector, _, _, mock_updater = _create_test_app(mock_root)
+    app.val_sig = MagicMock()
+    app.val_db_status = MagicMock()
+    app.btn_update_sig = MagicMock()
+    mock_updater.is_update_in_progress.return_value = (True, "freshclam running")
+
+    app._poll_background_updater()
+    assert app._bg_updating is True
+    app.btn_update_sig.config.assert_called_with(text="Update Running...", state=tk_app_mod.tk.DISABLED)
+    app.val_sig.config.assert_called_with(text="Updating (In Progress)...", foreground="#d97706")
+
+    # Once background updater finishes, state restores cleanly
+    mock_updater.is_update_in_progress.return_value = (False, "")
+    mock_detector.has_virus_signatures.return_value = True
+    mock_detector.get_engine_version.return_value = {"db_version": "28228"}
+    app._poll_background_updater()
+    assert app._bg_updating is False
+    app.btn_update_sig.config.assert_called_with(text="Update Virus Signatures Now", state=tk_app_mod.tk.NORMAL)
+    app.val_sig.config.assert_called_with(text="Active (v28228)", foreground="#16a34a")
+
+
+def test_tkinter_app_lock_conflict_shows_info_not_error():
+    """Lock conflict from background updater shows Info dialog and disables Update button."""
+    mock_root = MagicMock()
+    app, _, _, _, _ = _create_test_app(mock_root)
+    app.val_sig = MagicMock()
+    app.val_db_status = MagicMock()
+    app.btn_update_sig = MagicMock()
+    app.is_updating = True
+    app.event_queue.put((
+        "update_done",
+        "Update failed: ClamAV's background updater (clamav-freshclam)\nis already running.",
+        False,
+    ))
+
+    with patch.object(app, "_show_info") as mock_info, patch.object(app, "_show_error") as mock_err:
+        app._poll_event_queue()
+        mock_info.assert_called_once()
+        mock_err.assert_not_called()
+        assert "Already Running" in mock_info.call_args[0][0]
+        app.btn_update_sig.config.assert_called_with(text="Update Running...", state=tk_app_mod.tk.DISABLED)
 
 
 def test_tkinter_app_launch_scan_missing_signatures():

@@ -92,6 +92,8 @@ class TkinterApp:
         # State Variables
         self.is_scanning = False
         self.is_updating = False
+        self._bg_updating = False
+        self._last_update_poll: float = 0.0
         self.scan_start_time: float = 0.0
         self.scanned_count: int = 0
         self.threats_count: int = 0
@@ -155,7 +157,22 @@ class TkinterApp:
         has_sigs = self.detector.has_virus_signatures()
         ver_info = self.detector.get_engine_version()
         db_ver = ver_info.get("db_version", "Unknown")
-        sig_str = f"Active (v{db_ver})" if has_sigs else "Missing (Update Needed)"
+        bg_updating = False
+        try:
+            running_val = self.updater.is_update_in_progress()
+            bg_updating = bool(running_val[0]) if isinstance(running_val, tuple) else False
+        except Exception:
+            pass
+        self._bg_updating = bg_updating
+        if bg_updating:
+            sig_str = "Updating (In Progress)..."
+            sig_color = "#d97706"
+        elif has_sigs:
+            sig_str = f"Active (v{db_ver})"
+            sig_color = "#16a34a"
+        else:
+            sig_str = "Missing (Update Needed)"
+            sig_color = "#dc2626"
 
         lbl_engine = ttk.Label(header_frame, text="Antivirus Engine:", font=("Helvetica", 9, "bold"))
         lbl_engine.grid(row=0, column=0, sticky=tk.W, padx=(6, 4), pady=2)
@@ -167,7 +184,7 @@ class TkinterApp:
         self.val_sig = ttk.Label(
             header_frame,
             text=sig_str,
-            foreground="#16a34a" if has_sigs else "#dc2626",
+            foreground=sig_color,
             wraplength=230,
         )
         self.val_sig.grid(row=0, column=3, sticky=tk.W, padx=4, pady=2)
@@ -324,7 +341,11 @@ class TkinterApp:
         )
         self.val_db_status.grid(row=1, column=1, sticky=tk.W, padx=6, pady=4)
 
-        self.btn_update_sig = ttk.Button(top_frame, text="Update Virus Signatures Now", command=self._start_signature_update)
+        btn_text = "Update Running..." if self._bg_updating else "Update Virus Signatures Now"
+        btn_state = tk.DISABLED if self._bg_updating else tk.NORMAL
+        self.btn_update_sig = ttk.Button(
+            top_frame, text=btn_text, command=self._start_signature_update, state=btn_state
+        )
         self.btn_update_sig.grid(row=2, column=0, columnspan=2, sticky=tk.W, padx=6, pady=8)
 
         # Maintenance Console
@@ -535,12 +556,82 @@ class TkinterApp:
     # --------------------------------------------------------------------------
     # Maintenance & Signatures
     # --------------------------------------------------------------------------
+    def _apply_signature_ui_state(self, is_updating: bool):
+        """Synchronizes header label, DB status, and Update button across all platforms."""
+        if hasattr(self, "btn_update_sig"):
+            if is_updating:
+                self.btn_update_sig.config(text="Update Running...", state=tk.DISABLED)
+            else:
+                self.btn_update_sig.config(text="Update Virus Signatures Now", state=tk.NORMAL)
+
+        if hasattr(self, "val_db_status"):
+            if is_updating:
+                self.val_db_status.config(
+                    text="Updating in background (freshclam running)...",
+                    foreground="#d97706",
+                )
+            else:
+                is_recent, db_msg = self.updater.is_database_recent()
+                self.val_db_status.config(
+                    text=db_msg, foreground="#16a34a" if is_recent else "#d97706"
+                )
+
+        if hasattr(self, "val_sig") and hasattr(self, "detector") and self.detector:
+            if is_updating:
+                self.val_sig.config(text="Updating (In Progress)...", foreground="#d97706")
+            else:
+                has_sigs = self.detector.has_virus_signatures()
+                ver_info = self.detector.get_engine_version()
+                db_ver = ver_info.get("db_version", "Unknown")
+                sig_str = f"Active (v{db_ver})" if has_sigs else "Missing (Update Needed)"
+                self.val_sig.config(
+                    text=sig_str, foreground="#16a34a" if has_sigs else "#dc2626"
+                )
+
+    def _poll_background_updater(self):
+        """Periodically checks if an external freshclam process started or finished."""
+        if getattr(self, "is_updating", False):
+            return
+        if not hasattr(self, "updater") or self.updater is None:
+            return
+        try:
+            running_val = self.updater.is_update_in_progress()
+            if not isinstance(running_val, tuple):
+                return
+            bg_now = bool(running_val[0])
+        except Exception:
+            return
+
+        prev_bg = bool(getattr(self, "_bg_updating", False))
+        if bg_now != prev_bg:
+            self._bg_updating = bg_now
+            if not bg_now and hasattr(self, "detector") and self.detector:
+                self.detector.invalidate_cache()
+            self._apply_signature_ui_state(is_updating=bg_now)
+
     def _start_signature_update(self):
         if self.is_updating:
             return
+        bg_running = False
+        try:
+            running_val = self.updater.is_update_in_progress()
+            bg_running = bool(running_val[0]) if isinstance(running_val, tuple) else False
+        except Exception:
+            pass
+        if bg_running:
+            self._bg_updating = True
+            self._apply_signature_ui_state(is_updating=True)
+            self._show_info(
+                "Update Already Running",
+                "ClamAV's background updater (freshclam)\n"
+                "is already running.\n\n"
+                "The button will re-enable automatically\n"
+                "when the update finishes.",
+            )
+            return
 
         self.is_updating = True
-        self.btn_update_sig.config(state=tk.DISABLED)
+        self._apply_signature_ui_state(is_updating=True)
         self.txt_maint.delete("1.0", tk.END)
         self._log_maint("Starting virus definition update via freshclam...")
 
@@ -687,28 +778,44 @@ class TkinterApp:
 
                 elif ev_type == "update_done":
                     update_ok = bool(msg[2]) if len(msg) > 2 else True
+                    detail_msg = msg[1]
+                    is_already_running = (
+                        not update_ok
+                        and (
+                            "already running" in detail_msg.lower()
+                            or "background updater" in detail_msg.lower()
+                        )
+                    )
                     self.is_updating = False
-                    self.btn_update_sig.config(state=tk.NORMAL)
+                    self._bg_updating = is_already_running
                     if hasattr(self, "detector") and self.detector:
                         self.detector.invalidate_cache()
-                    self._log_maint(msg[1])
-                    if hasattr(self, "val_db_status"):
-                        is_recent, db_msg = self.updater.is_database_recent()
-                        self.val_db_status.config(
-                            text=db_msg, foreground="#16a34a" if is_recent else "#d97706"
-                        )
-                    if hasattr(self, "val_sig") and hasattr(self, "detector") and self.detector:
-                        has_sigs = self.detector.has_virus_signatures()
-                        ver_info = self.detector.get_engine_version()
-                        db_ver = ver_info.get("db_version", "Unknown")
-                        sig_str = f"Active (v{db_ver})" if has_sigs else "Missing (Update Needed)"
-                        self.val_sig.config(
-                            text=sig_str, foreground="#16a34a" if has_sigs else "#dc2626"
-                        )
-                    if update_ok:
-                        self._show_info("Signatures Updated", msg[1])
+                    self._log_maint(detail_msg)
+                    if is_already_running:
+                        self._apply_signature_ui_state(is_updating=True)
+                        self._show_info("Update Already Running", detail_msg)
                     else:
-                        self._show_error("Signature Update Failed", msg[1])
+                        if hasattr(self, "btn_update_sig"):
+                            self.btn_update_sig.config(
+                                text="Update Virus Signatures Now", state=tk.NORMAL
+                            )
+                        if hasattr(self, "val_db_status"):
+                            is_recent, db_msg = self.updater.is_database_recent()
+                            self.val_db_status.config(
+                                text=db_msg, foreground="#16a34a" if is_recent else "#d97706"
+                            )
+                        if hasattr(self, "val_sig") and hasattr(self, "detector") and self.detector:
+                            has_sigs = self.detector.has_virus_signatures()
+                            ver_info = self.detector.get_engine_version()
+                            db_ver = ver_info.get("db_version", "Unknown")
+                            sig_str = f"Active (v{db_ver})" if has_sigs else "Missing (Update Needed)"
+                            self.val_sig.config(
+                                text=sig_str, foreground="#16a34a" if has_sigs else "#dc2626"
+                            )
+                        if update_ok:
+                            self._show_info("Signatures Updated", detail_msg)
+                        else:
+                            self._show_error("Signature Update Failed", detail_msg)
 
         except queue.Empty:
             pass
@@ -727,6 +834,11 @@ class TkinterApp:
                 )
             except tk.TclError:
                 return
+
+        now_ts = time.time()
+        if now_ts - getattr(self, "_last_update_poll", 0.0) >= 3.0:
+            self._last_update_poll = now_ts
+            self._poll_background_updater()
 
         try:
             self.root.after(50, self._poll_event_queue)
