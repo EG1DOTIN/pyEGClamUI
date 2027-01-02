@@ -111,6 +111,28 @@ def test_main_dispatch_pyside6_fallback_to_tkinter():
             mock_run_tk.assert_called_once()
 
 
+def test_main_dispatch_pyside6_oserror_falls_back_to_tkinter():
+    """Validates that OSError when loading PySide6 native libs falls back cleanly to Tkinter."""
+    import builtins
+
+    real_import = builtins.__import__
+
+    def fake_import(name, *args, **kwargs):
+        if name.startswith("PySide6"):
+            raise OSError("libc.so.6: version `GLIBC_2.28' not found")
+        return real_import(name, *args, **kwargs)
+
+    with (
+        patch("pyegclamui.gui.app.determine_gui_tier", return_value="pyside6"),
+        patch("builtins.__import__", side_effect=fake_import),
+        patch("pyegclamui.gui.tk_app.run_tkinter_app", return_value=0) as mock_run_tk,
+    ):
+        with patch.object(sys, "argv", ["app.py"]):
+            exit_code = app_mod.main()
+            assert exit_code == 0
+            mock_run_tk.assert_called_once()
+
+
 def test_main_dispatch_both_missing_returns_one():
     """Validates that when both PySide6 and Tkinter cannot start, it cleanly returns 1 with diagnostic notice."""
     with patch(

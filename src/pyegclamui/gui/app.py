@@ -131,11 +131,17 @@ def main() -> int:
     assigned_tier = determine_gui_tier(tier_override)
     specs = get_system_specs()
 
+    legacy_suffix = (
+        f", Legacy OS: {specs.get('legacy_os_reason')}"
+        if specs.get("is_legacy_os")
+        else ""
+    )
     logger.info(
-        "Hardware Profile: %s (%s, %s GB RAM). Assigned GUI Tier: %s (Override: %s)",
+        "Hardware Profile: %s (%s, %s GB RAM%s). Assigned GUI Tier: %s (Override: %s)",
         specs.get("os_release"),
         specs.get("machine"),
         specs.get("ram_gb"),
+        legacy_suffix,
         assigned_tier,
         tier_override or "None",
     )
@@ -161,7 +167,7 @@ def main() -> int:
         from pyegclamui.gui.main_window import MainWindow
         from pyegclamui.gui.styles import get_theme_qss
         from pyegclamui.gui.tray import SystemTrayManager
-    except ImportError as e:
+    except (ImportError, OSError, RuntimeError) as e:
         logger.warning(
             "PySide6 (Qt6 GUI) runtime is not available (%s). Falling back to pyEGClamUI Lite...",
             e,

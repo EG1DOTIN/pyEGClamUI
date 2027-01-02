@@ -276,9 +276,72 @@ def test_get_system_specs_structure():
     assert "ram_gb" in specs
     assert "gui_tier" in specs
     assert "gui_name" in specs
+    assert "is_legacy_os" in specs
+    assert "legacy_os_reason" in specs
     assert specs["gui_tier"] in ("pyside6", "tkinter")
     assert isinstance(specs["ram_gb"], float)
     assert specs["ram_bytes"] > 0
+
+
+def test_is_legacy_or_eol_os_detection(tmp_path):
+    """Validates legacy/EOL OS detection across Linux glibc/os-release, macOS, and Windows."""
+    from types import SimpleNamespace
+    from pyegclamui.core.system_capability import is_legacy_or_eol_os
+
+    # Linux with glibc 2.27 (Ubuntu 18.04) -> legacy
+    with (
+        patch("sys.platform", "linux"),
+        patch("pyegclamui.core.system_capability._get_linux_glibc_version", return_value=(2, 27)),
+    ):
+        legacy, reason = is_legacy_or_eol_os()
+        assert legacy is True
+        assert "2.27" in reason
+
+    # Linux with modern glibc 2.39 -> not legacy (when os-release is modern)
+    with (
+        patch("sys.platform", "linux"),
+        patch("pyegclamui.core.system_capability._get_linux_glibc_version", return_value=(2, 39)),
+        patch("os.path.isfile", return_value=False),
+    ):
+        legacy, reason = is_legacy_or_eol_os()
+        assert legacy is False
+        assert reason == ""
+
+    # macOS 10.15 -> legacy; macOS 14.4 -> modern
+    with patch("sys.platform", "darwin"), patch("platform.mac_ver", return_value=("10.15.7", (), "")):
+        legacy, reason = is_legacy_or_eol_os()
+        assert legacy is True
+        assert "macOS" in reason
+    with patch("sys.platform", "darwin"), patch("platform.mac_ver", return_value=("14.4", (), "")):
+        legacy, _ = is_legacy_or_eol_os()
+        assert legacy is False
+
+    # Windows 7 (6.1) -> legacy; Windows 10 (10.0) -> modern
+    with (
+        patch("sys.platform", "win32"),
+        patch("sys.getwindowsversion", return_value=SimpleNamespace(major=6, minor=1), create=True),
+    ):
+        legacy, reason = is_legacy_or_eol_os()
+        assert legacy is True
+        assert "Windows" in reason
+    with (
+        patch("sys.platform", "win32"),
+        patch("sys.getwindowsversion", return_value=SimpleNamespace(major=10, minor=0), create=True),
+    ):
+        legacy, _ = is_legacy_or_eol_os()
+        assert legacy is False
+
+
+def test_determine_gui_tier_routes_legacy_os_to_tkinter():
+    """Legacy/EOL OS with >= 4 GB RAM and 64-bit CPU still routes to Tkinter Lite."""
+    with (
+        patch("pyegclamui.core.system_capability.is_64bit_architecture", return_value=True),
+        patch("pyegclamui.core.system_capability.is_legacy_or_eol_os", return_value=(True, "glibc 2.27 < 2.28")),
+        patch("pyegclamui.core.system_capability.get_total_ram_bytes", return_value=16 * 1024**3),
+    ):
+        assert determine_gui_tier() == "tkinter"
+        # Explicit override still wins
+        assert determine_gui_tier("pyside6") == "pyside6"
 
 
 if __name__ == "__main__":
